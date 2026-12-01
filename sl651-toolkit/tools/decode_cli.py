@@ -27,30 +27,30 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sl651.decoder import DecodeError as SL651DecodeError, SL651Decoder
+from sl651.redact import (
+    is_address_name as _is_address_name,
+    is_sensitive_name as _is_sensitive_name,
+    mask_addr,
+    mask_center,
+    mask_station,
+    redact_message_dict,
+)
 from sl427.decoder import DecodeError as SL427DecodeError, SL427Decoder
 
 
 def _mask_center(value: str) -> str:
-    """中心站地址仅 2 个 HEX 字符，必须整体遮蔽（原 [:2]+"**" 是假脱敏）。"""
-    return "**"
+    """中心站地址仅 2 个 HEX 字符，必须整体遮蔽（统一实现见 sl651.redact）。"""
+    return mask_center(value)
 
 
 def _mask_station(value: str) -> str:
     """遥测站地址保留前 1 字节（2 个 HEX 字符），其余遮蔽。"""
-    if not value:
-        return value
-    return value[:2] + "********"
+    return mask_station(value)
 
 
 def _mask_addr(value: str) -> str:
     """SL427 地址域脱敏：保留方式标签，遮蔽行政区划/站址/编码。"""
-    if not value:
-        return value
-    if value.startswith("方式1"):
-        return "方式1 行政区划:****** 站址:**** (已脱敏)"
-    if value.startswith("方式2"):
-        return "方式2 站点编码:******** (已脱敏)"
-    return "**"
+    return mask_addr(value)
 
 
 def _mask_raw(hex_str: str, show_raw: bool = False, function_code: int | None = None) -> str:
@@ -66,6 +66,21 @@ def _mask_raw(hex_str: str, show_raw: bool = False, function_code: int | None = 
 def _mask_error(msg: str, show_raw: bool = False) -> str:
     """错误信息不回显完整报文。"""
     return _mask_raw(msg, show_raw=show_raw)
+
+
+def _element_value_text(el) -> str:
+    """要素值展示：敏感要素遮蔽；数值带小数位但不重复拼单位（单位列已单独输出）。"""
+    if _is_sensitive_name(el.name) or _is_address_name(el.name):
+        return "****"
+    if isinstance(el.value, (int, float)):
+        return f"{el.value:.{el.decimal}f}"
+    return str(el.value)
+
+
+def _element_raw_text(el) -> str:
+    if _is_sensitive_name(el.name) or _is_address_name(el.name):
+        return "****"
+    return str(el.raw)
 
 
 def format_sl651(result, show_raw: bool = False) -> str:
@@ -98,7 +113,8 @@ def format_sl651(result, show_raw: bool = False) -> str:
         lines.append(f"  {'-'*6} {'-'*28} {'-'*25} {'-'*8} {'-'*12}")
         for el in result.elements:
             lines.append(
-                f"  {el.code:<6} {el.name:<28} {str(el.display_value):<25} {el.unit:<8} {el.raw}"
+                f"  {el.code:<6} {el.name:<28} {_element_value_text(el):<25} "
+                f"{el.unit:<8} {_element_raw_text(el)}"
             )
     else:
         lines.append("要素数据: 无")
@@ -131,9 +147,12 @@ def format_sl427(result, show_raw: bool = False) -> str:
         lines.append(f"  {'名称':<30} {'值':<28} {'单位':<8} {'原始HEX'}")
         lines.append(f"  {'-'*30} {'-'*28} {'-'*8} {'-'*12}")
         for el in result.elements:
-            lines.append(
-                f"  {el.name:<30} {str(el.value):<28} {el.unit:<8} {el.raw}"
-            )
+            name = el.name
+            if _is_sensitive_name(name) or _is_address_name(name):
+                val, raw = "****", "****"
+            else:
+                val, raw = str(el.value), str(el.raw)
+            lines.append(f"  {name:<30} {val:<28} {el.unit:<8} {raw}")
     else:
         lines.append("数据要素: 无")
     lines.append("=" * 72)
@@ -141,17 +160,8 @@ def format_sl427(result, show_raw: bool = False) -> str:
 
 
 def _sanitize_dict(d: dict) -> dict:
-    """JSON 输出脱敏：与 text 输出一致。"""
-    d = dict(d)
-    if "password" in d:
-        d["password"] = "****"
-    if "center_addr" in d and d["center_addr"]:
-        d["center_addr"] = _mask_center(d["center_addr"])
-    if "station_addr" in d and d["station_addr"]:
-        d["station_addr"] = _mask_station(d["station_addr"])
-    if "addr" in d and d["addr"]:
-        d["addr"] = _mask_addr(d["addr"])
-    return d
+    """JSON 输出脱敏：站址/密码 + elements 内密码/地址类要素（统一实现）。"""
+    return redact_message_dict(d)
 
 
 def main() -> int:
@@ -216,6 +226,7 @@ def main() -> int:
 
     results = []
     errors = []
+    crc_failed: list[tuple[int, str]] = []
 
     if args.protocol == "sl651":
         decoder = SL651Decoder()
@@ -228,6 +239,9 @@ def main() -> int:
         try:
             result = decoder.decode_hex(msg)
             results.append(result)
+            if not result.crc_ok:
+                # CRC 失败不得以退出码 0 掩盖（audit v3.3）；文本/JSON 均标记失败
+                crc_failed.append((i, msg))
         except err_cls as e:
             errors.append((i, msg, str(e)))
         except Exception as e:
@@ -237,10 +251,16 @@ def main() -> int:
         output = {
             "total": len(messages),
             "success": len(results),
-            "failed": len(errors),
+            "failed": len(errors) + len(crc_failed),
             "results": [_sanitize_dict(r.to_dict()) for r in results],
-            "errors": [{"index": idx, "message": _mask_error(msg, args.show_raw),
-                        "error": err} for idx, msg, err in errors],
+            "errors": [
+                {"index": idx, "message": _mask_error(msg, args.show_raw), "error": err}
+                for idx, msg, err in errors
+            ] + [
+                {"index": idx, "message": _mask_error(msg, args.show_raw),
+                 "error": "CRC 校验失败"}
+                for idx, msg in crc_failed
+            ],
         }
         print(json.dumps(output, ensure_ascii=False, indent=2))
     else:
@@ -248,14 +268,18 @@ def main() -> int:
         for r in results:
             print(fmt_fn(r, show_raw=args.show_raw))
             print()
-        if errors:
-            print("=" * 72)
-            print(f"解码失败 ({len(errors)} 条):")
+        if errors or crc_failed:
+            # 错误输出走 stderr，避免污染 stdout 的机器可读结果（audit v3.3）
+            print("=" * 72, file=sys.stderr)
+            print(f"解码失败 ({len(errors) + len(crc_failed)} 条):", file=sys.stderr)
             for idx, msg, err in errors:
-                print(f"  第 {idx} 条: {err}")
-                print(f"    报文: {_mask_error(msg, args.show_raw)}")
+                print(f"  第 {idx} 条: {err}", file=sys.stderr)
+                print(f"    报文: {_mask_error(msg, args.show_raw)}", file=sys.stderr)
+            for idx, msg in crc_failed:
+                print(f"  第 {idx} 条: CRC 校验失败", file=sys.stderr)
+                print(f"    报文: {_mask_error(msg, args.show_raw)}", file=sys.stderr)
 
-    return 0 if not errors else 2
+    return 0 if not (errors or crc_failed) else 2
 
 
 if __name__ == "__main__":

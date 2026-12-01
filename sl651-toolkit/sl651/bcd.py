@@ -6,7 +6,11 @@ from datetime import datetime
 
 
 def bcd_to_int(bcd: int) -> int:
-    """单字节 BCD -> 整数。0x59 -> 59。"""
+    """单字节 BCD -> 整数。0x59 -> 59。入参必须为单字节（0~0xFF）。"""
+    if isinstance(bcd, bool) or not isinstance(bcd, int):
+        raise ValueError(f"BCD 入参必须为整数: {bcd!r}")
+    if not 0 <= bcd <= 0xFF:
+        raise ValueError(f"BCD 入参必须为单字节(0~0xFF): 0x{bcd:X}")
     hi = (bcd >> 4) & 0x0F
     lo = bcd & 0x0F
     if hi > 9 or lo > 9:
@@ -39,8 +43,8 @@ def bcd_bytes_to_int_le(data: bytes) -> int:
 
 def int_to_bcd_bytes(value: int, length: int) -> bytes:
     """整数 -> 指定长度 BCD 字节序列（大端）。超限抛 ValueError。"""
-    if length <= 0:
-        return b""
+    if isinstance(length, bool) or not isinstance(length, int) or length <= 0:
+        raise ValueError(f"BCD 字节长度必须为正整数: {length!r}")
     max_val = 10 ** (length * 2) - 1
     if value < 0 or value > max_val:
         raise ValueError(f"值 {value} 超出 {length} 字节 BCD 范围 (0~{max_val})")

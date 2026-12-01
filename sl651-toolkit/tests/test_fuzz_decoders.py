@@ -158,12 +158,13 @@ def test_legal_frames_no_raise() -> None:
         dec427.decode(f)
 
     enc = SL427Encoder(encode_address(method=1, admin_code=110108, stn_id=1284))
+    # 仅 BCD 测量值/时序字段按缺测填充降级；BIN 位图/计数/码长不判缺测
+    # （53/54/5D/60/A0/A1 在 v3.3 修复后不再降级，见 test_spec_conformance）。
     fill_cases = {
-        0x50: 5, 0x51: 6, 0x52: 2, 0x53: 4, 0x54: 2, 0x55: 9, 0x56: 8,
-        0x57: 11, 0x58: 12, 0x59: 13, 0x5A: 13, 0x5D: 4, 0x5E: 4,
-        0x5F: 12, 0x60: 1, 0x62: 5, 0x63: 7, 0x64: 9, 0x84: 2, 0x96: 2,
+        0x50: 5, 0x51: 6, 0x55: 9, 0x56: 8,
+        0x57: 11, 0x58: 12, 0x59: 13, 0x5A: 13, 0x5E: 4,
+        0x5F: 12, 0x62: 5, 0x63: 7, 0x64: 9, 0x84: 2, 0x96: 2,
         0x90: 1, 0x91: 1, 0x92: 1, 0x93: 1, 0x94: 1, 0x95: 1,
-        0xA0: 2, 0xA1: 4,
     }
     for afn, n in fill_cases.items():
         frame = enc.build_frame(afn, make_ctrl(dir_=1, func_code=0), b"\xAA" * n)

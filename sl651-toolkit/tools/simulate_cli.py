@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import sys
 from pathlib import Path
 
@@ -75,8 +76,11 @@ def _validate_addr(addr: str) -> None:
 
 
 def _validate_interval(interval: float) -> None:
-    if not isinstance(interval, (int, float)) or isinstance(interval, bool) or interval <= 0:
-        raise ValueError(f"interval 必须为正数秒，当前: {interval!r}")
+    # NaN 满足 `nan <= 0 == False`，历史实现会放行 → 引擎 int(nan) 抛错 → 子线程
+    # 100% CPU 忙循环；必须显式拒绝非有限值（audit v3.3）。
+    if (not isinstance(interval, (int, float)) or isinstance(interval, bool)
+            or not math.isfinite(interval) or interval <= 0):
+        raise ValueError(f"interval 必须为有限正数秒，当前: {interval!r}")
 
 
 def _validate_function_code(value) -> int:

@@ -1298,7 +1298,8 @@ class SL651Decoder:
                 ))
                 if is_uniform and fixed_len > 0:
                     self._consume_uniform_groups(
-                        hex_str, pos, fixed_len, dt, code, desc, unit, f_dec, elements
+                        hex_str, pos, fixed_len, dt, code, desc, unit, f_dec,
+                        elements, warnings,
                     )
                     pos = len(hex_str)
                 continue
@@ -1328,21 +1329,26 @@ class SL651Decoder:
                 except ValueError:
                     pass
                 else:
-                    if sv_status >> 12:
+                    # 缺测填充（全 0xFF/0xAA）按 - 展示，不再附带“保留位非零”告警，
+                    # 避免“已判定缺测却仍告警数据非法”的自相矛盾（audit v3.3）。
+                    fill = (all(b == 0xFF for b in bytes.fromhex(raw_hex))
+                            or all(b == 0xAA for b in bytes.fromhex(raw_hex)))
+                    if not fill and sv_status >> 12:
                         warnings.append(
                             f"45H 状态保留位 BIT12~31 非零: 0x{sv_status >> 12:X}"
                         )
 
-            # 均匀报：标识符组只出现一次，其后为重复数据组（§6.6.4.4 表30 注d）
-            if is_uniform and f_len > 0:
-                remaining = len(hex_str) - pos
-                if remaining > 0 and remaining % (f_len * 2) == 0:
-                    nxt = hex_str[pos:pos + 2]
-                    if nxt not in C.SL651_ELEMENTS and nxt not in ("f0", "f1", "ff"):
-                        self._consume_uniform_groups(
-                            hex_str, pos, f_len, dt, code, desc, unit, f_dec, elements
-                        )
-                        pos = len(hex_str)
+            # 均匀报：标识符组只出现一次，其后为重复数据组（§6.6.4.4 表30）。
+            # 首组之后按固定组长度**无条件**消费，不使用“首字节像不像引导符”的启发式：
+            # 该启发式会把合法的 0x38 电压后续组/负数 0xFF 前缀误判为新标识符（audit v3.3）。
+            # 04H 为「时间步长码」，是均匀报中的单值参数（表30 第 6 项），
+            # 其后的要素才是重复数据组；其余要素按单要素重复组解析（表30 仅支持
+            # 单一重复要素，多重复要素结构留待 REQ 扩展并在余数字节告警）。
+            if is_uniform and f_len > 0 and code != "04" and pos < len(hex_str):
+                self._consume_uniform_groups(
+                    hex_str, pos, f_len, dt, code, desc, unit, f_dec, elements, warnings,
+                )
+                pos = len(hex_str)
 
         return elements, warnings
 
@@ -1350,12 +1356,17 @@ class SL651Decoder:
     def _consume_uniform_groups(
         hex_str: str, pos: int, f_len: int, dt: str | None,
         code: str, desc: str, unit: str, f_dec: int,
-        elements: list[ElementValue],
+        elements: list[ElementValue], warnings: list[str],
     ) -> None:
-        """消费均匀报重复数据组（每组长度一致，无重复标识符）。"""
+        """消费均匀报重复数据组（每组长度一致，无重复标识符）。
+
+        每组独立判定负数（0xFF 前缀）——历史实现硬编码正数，导致第 2 组起负值失效。
+        """
+        consumed = 0
         while pos + f_len * 2 <= len(hex_str):
             raw = hex_str[pos:pos + f_len * 2]
             pos += f_len * 2
+            consumed += 1
             if dt == "F4_ARRAY":
                 elements.extend(SL651Decoder._parse_f4_array(raw, f_len, f_dec))
             elif dt == "F5_ARRAY":
@@ -1367,11 +1378,16 @@ class SL651Decoder:
                     unit=unit, raw=pv[1], data_type="Hex", byte_len=f_len, decimal=f_dec,
                 ))
             else:
-                pv = _safe_bcd_val(raw, f_dec, False)
+                is_neg = raw[:2].lower() == "ff" and f_len > 1
+                pv = _safe_bcd_val(raw, f_dec, is_neg)
                 elements.append(ElementValue(
                     code=code.upper(), name=desc, value=pv[0],
                     unit=unit, raw=pv[1], data_type="BCD", byte_len=f_len, decimal=f_dec,
                 ))
+        if consumed and pos < len(hex_str):
+            warnings.append(
+                f"均匀报重复数据余 {(len(hex_str) - pos) // 2} 字节不足一组"
+                f"（{f_len}B/组），已忽略")
 
     @staticmethod
     def _make_element(

@@ -188,8 +188,9 @@ def test_sl427_c0_signed_value() -> None:
     assert r.crc_ok
     # Find water level element
     wl = [e for e in r.elements if e.name == "水位"]
-    assert len(wl) > 0
-    print("    OK")
+    assert len(wl) == 1, f"应解析 1 个水位要素: {[(e.name, e.value) for e in r.elements]}"
+    assert wl[0].value == "-0.345", f"有符号水位值错误: {wl[0].value!r}"
+    print("    有符号水位 -0.345 OK")
 
 
 def test_sl427_invalid_l() -> None:
@@ -785,11 +786,24 @@ def test_web_api() -> None:
     assert r.status_code == 200
     info = dict(r.get_json()["info"])
     assert info.get("密码") == "****", "密码未脱敏"
+    assert info.get("中心站址") == "**", f"中心站址未脱敏: {info.get('中心站址')!r}"
+    assert str(info.get("遥测站址", "")).endswith("********"), \
+        f"遥测站址未脱敏: {info.get('遥测站址')!r}"
     r = c.post("/api/decode", json={
         "proto": "sl427", "hex": "681568B40102030405C05545040020700030151412052600AD16"})
     assert r.status_code == 200
     info = dict(r.get_json()["info"])
     assert "帧长度" in info and "用户数据长度" in info, "SL427 缺帧长度字段"
+    assert str(info.get("地址", "")).find("****") >= 0, f"SL427 地址未脱敏: {info.get('地址')!r}"
+    # 49H 修改密码：elements 中旧/新密码必须脱敏（CONTRACTS INV-8）
+    r = c.post("/api/decode", json={
+        "proto": "sl651",
+        "hex": "7E7E1234567890011111498010020000261201204209031011110310ABCD05346A"})
+    assert r.status_code == 200, r.get_json()
+    pw_elems = [e for e in r.get_json()["elements"] if "密码" in e.get("name", "")]
+    assert pw_elems, "49H 应解析出密码要素"
+    assert all(e["value"] == "****" and e["raw"] == "****" for e in pw_elems), \
+        f"49H 密码要素未脱敏: {pw_elems}"
     print("    OK")
 
 
@@ -809,6 +823,27 @@ def test_cli_json_masking() -> None:
     assert r0["password"] == "****"
     assert r0["center_addr"].endswith("**")
     assert r0["station_addr"].endswith("******")
+    assert r0["elements"], "应有要素"
+    # 49H 修改密码：文本/JSON 的 elements 均须脱敏（CONTRACTS INV-8）
+    f49 = ("7E7E123456789001111149801002000026120120420903101111"
+           "0310ABCD05346A")
+    out2 = subprocess.run(
+        [sys.executable, str(PROJECT_ROOT / "tools" / "decode_cli.py"), "sl651",
+         "--hex", f49, "-o", "json"],
+        capture_output=True, text=True)
+    assert out2.returncode == 0, out2.stderr
+    r49 = json.loads(out2.stdout)["results"][0]
+    pw = [e for e in r49["elements"] if "密码" in e["name"]]
+    assert pw and all(e["value"] == "****" and e["raw"] == "****" for e in pw), \
+        f"CLI JSON 49H 密码未脱敏: {pw}"
+    out3 = subprocess.run(
+        [sys.executable, str(PROJECT_ROOT / "tools" / "decode_cli.py"), "sl651",
+         "--hex", f49],
+        capture_output=True, text=True)
+    assert out3.returncode == 0, out3.stderr
+    assert "0x1111" not in out3.stdout and "0xABCD" not in out3.stdout, \
+        "CLI 文本输出仍含明文密码"
+    assert "****" in out3.stdout
     print("    OK")
 
 
@@ -1305,10 +1340,11 @@ def test_sl427_fill_semantics() -> None:
     print(">>> SL427 缺测填充全分支语义")
     from sl427 import SL427Encoder, SL427Decoder, encode_address, make_ctrl
     enc = SL427Encoder(encode_address(method=1, admin_code=110108, stn_id=1284))
-    cases = {0x51: 6, 0x5D: 4, 0x5E: 4, 0x5F: 12, 0x60: 1, 0x63: 7,
+    # 仅 BCD 测量值/时序字段适用 0xAA/0xFF 缺测填充；
+    # 53/54/5D/60/A0/A1 为 BIN 位图/计数/码长，填充语义不适用（audit v3.2 F-12）。
+    cases = {0x51: 6, 0x5E: 4, 0x5F: 12, 0x63: 7,
              0x57: 11, 0x58: 12, 0x59: 13, 0x84: 2,
-             0x90: 1, 0x91: 1, 0x92: 1, 0x93: 1, 0x94: 1, 0x95: 1,
-             0xA0: 2, 0xA1: 4}
+             0x90: 1, 0x91: 1, 0x92: 1, 0x93: 1, 0x94: 1, 0x95: 1}
     for afn, n in cases.items():
         frame = enc.build_frame(afn, make_ctrl(dir_=1, func_code=0), b"\xAA" * n)
         r = SL427Decoder().decode(frame)

@@ -114,7 +114,8 @@ def _parse_water_quality(
             return C.WATER_QUALITY_SPECS[bit]
         return (f"参数{bit}", "", 0)
 
-    if _is_fill(data) or (single_bit is None and len(data) >= 5 and _is_fill(data[:5])):
+    # 位图（5B）不是测量值，0xAA/0xFF 是合法位图，不能按缺测填充处理（audit v3.2 F-12）
+    if _is_fill(data):
         fill_name = _spec(single_bit)[0] if single_bit is not None else "水质参数"
         return [ElementValue(name=fill_name, value="-", unit="",
                              raw=bytes_to_hex_compact(data), editable=False)], len(data)
@@ -424,7 +425,10 @@ def _parse_signed_bcd(data: bytes, decimal: int) -> tuple[str, str]:
     hex_str = bytes_to_hex_compact(data)
     last = data[-1]
     hi = (last >> 4) & 0x0F
-    if 0x0A <= hi <= 0x0E:
+    # 规约：符号半字节仅 0H=正、FH=负；1H~EH 为非法数据。
+    # 历史实现把 1H~9H 的半个字节静默清零（如 000000 50 → 0.000），
+    # 会把非法数据当 0 输出；现统一降级 '-'（audit v3.3）。
+    if 0x01 <= hi <= 0x0E:
         return ("-", hex_str)
     neg = hi == 0x0F
     mod = bytearray(data)
@@ -637,12 +641,16 @@ def _parse_switch_record_427(seg: bytes) -> str:
     minute = safe_bcd_to_int(seg[0])
     hour = safe_bcd_to_int(seg[1])
     day = safe_bcd_to_int(seg[2])
-    wm = seg[3]
-    month = wm & 0x1F
+    wd, month = _decode_week_month(seg[3])
     year = safe_bcd_to_int(seg[4])
-    if None in (minute, hour, day, year):
+    if None in (minute, hour, day, year) or month is None:
         return f"无效时间({bytes_to_hex_compact(seg)})"
-    return f"20{year:02d}-{month:02d}-{day:02d} {hour:02d}:{minute:02d}"
+    if not _valid_calendar(2000 + year, month, day, hour, minute, 0):
+        return f"无效时间({bytes_to_hex_compact(seg)})"
+    text = f"20{year:02d}-{month:02d}-{day:02d} {hour:02d}:{minute:02d}"
+    if 1 <= wd <= 7:
+        text += f" 周{_WEEKDAY_CN[wd - 1]}"
+    return text
 
 
 def _parse_level_limits_427(seg: bytes) -> list[ElementValue]:
@@ -777,7 +785,7 @@ def _parse_query_response(
                                     editable=False))
     elif afn_hex == "51":
         if len(data) >= 6:
-            out.append(ElementValue(name="站点时钟", value=_fmt_time_427(data[:6] + b"\x00"),
+            out.append(ElementValue(name="站点时钟", value=_fmt_clock_427(data[:6]),
                                     unit="", raw=bytes_to_hex_compact(data[:6]),
                                     editable=False, is_time=True))
     elif afn_hex == "52":
@@ -791,15 +799,11 @@ def _parse_query_response(
                                     raw=f"{mode:02X}", editable=False))
     elif afn_hex == "53":
         if len(data) >= 2:
-            if _is_fill(data[:2]):
-                out.append(ElementValue(name="数据自报种类", value="-",
-                                        unit="", raw=raw, editable=False))
-            else:
-                mask = data[0] | (data[1] << 8)
-                names = [C.RT_KINDS_REPORT[i] for i in range(16) if (mask >> i) & 1]
-                out.append(ElementValue(name="数据自报种类",
-                                        value="、".join(names) or "无",
-                                        unit="", raw=raw, editable=False))
+            mask = data[0] | (data[1] << 8)
+            names = [C.RT_KINDS_REPORT[i] for i in range(16) if (mask >> i) & 1]
+            out.append(ElementValue(name="数据自报种类",
+                                    value="、".join(names) or "无",
+                                    unit="", raw=raw, editable=False))
             for i in range((len(data) - 2) // 2):
                 iv = _safe_bcd_le(data[2 + i * 2:4 + i * 2])
                 label = C.RT_KINDS_REPORT[i] if i < len(C.RT_KINDS_REPORT) else f"#{i}"
@@ -815,15 +819,11 @@ def _parse_query_response(
                                     unit="bytes", raw=raw, editable=False))
     elif afn_hex == "54":
         if len(data) >= 2:
-            if _is_fill(data[:2]):
-                out.append(ElementValue(name="实时数据种类", value="-",
-                                        unit="", raw=raw, editable=False))
-            else:
-                mask = data[0] | (data[1] << 8)
-                names = [C.CTRL_FUNC_MAP.get(i, {}).get("name", f"0x{i:02X}")
-                         for i in range(16) if (mask >> i) & 1]
-                out.append(ElementValue(name="实时数据种类", value="、".join(names) or "无",
-                                        unit="", raw=f"{mask:04X}", editable=False))
+            mask = data[0] | (data[1] << 8)
+            # 表23：实时数据种类；历史实现误用控制域 CTRL_FUNC_MAP（audit v3.2 F-11）
+            names = [C.RT_KINDS_QUERY[i] for i in range(16) if (mask >> i) & 1]
+            out.append(ElementValue(name="实时数据种类", value="、".join(names) or "无",
+                                    unit="", raw=f"{mask:04X}", editable=False))
     elif afn_hex == "55":
         if len(data) >= 9:
             recharge = _safe_bcd_le(data[:4])
@@ -860,7 +860,8 @@ def _parse_query_response(
                                         editable=False))
     elif afn_hex == "60":
         if data:
-            val = "-" if data[0] in (0xAA, 0xFF) else data[0]
+            # 中继引导码长值 0~255s 均为合法 BIN 码（170/255 不是缺测，audit v3.2 F-12）
+            val = data[0]
             out.append(ElementValue(name="中继引导码长值", value=val, unit="s",
                                     raw=f"{data[0]:02X}", editable=False))
     elif afn_hex == "62":
@@ -875,7 +876,8 @@ def _parse_query_response(
         n = min(len(data) // 2, len(C.EVENT_RECORDS))
         for i in range(n):
             seg = data[i * 2:i * 2 + 2]
-            cnt = "-" if _is_fill(seg) else int.from_bytes(seg, "little")
+            # 事件计数为 BIN 计数值，0xAA/0xFF 不是缺测（audit v3.2 F-12）
+            cnt = int.from_bytes(seg, "little")
             out.append(ElementValue(name=f"事件记录[{C.EVENT_RECORDS[i]}]", value=cnt,
                                     unit="次", raw=bytes_to_hex_compact(seg),
                                     editable=False))
@@ -1018,26 +1020,18 @@ def _parse_control_response(
                                     unit="", raw=raw, editable=False))
     elif afn_hex == "a0":
         if len(data) >= 2:
-            if _is_fill(data[:2]):
-                out.append(ElementValue(name="需查询的实时数据种类", value="-",
-                                        unit="", raw=raw, editable=False))
-            else:
-                mask = data[0] | (data[1] << 8)
-                names = [C.RT_KINDS_QUERY[i] for i in range(16) if (mask >> i) & 1]
-                out.append(ElementValue(name="需查询的实时数据种类",
-                                        value="、".join(names) or "无",
-                                        unit="", raw=raw, editable=False))
+            mask = data[0] | (data[1] << 8)
+            names = [C.RT_KINDS_QUERY[i] for i in range(16) if (mask >> i) & 1]
+            out.append(ElementValue(name="需查询的实时数据种类",
+                                    value="、".join(names) or "无",
+                                    unit="", raw=raw, editable=False))
     elif afn_hex == "a1":
         if len(data) >= 2:
-            if _is_fill(data[:2]):
-                out.append(ElementValue(name="数据自报种类", value="-",
-                                        unit="", raw=raw, editable=False))
-            else:
-                mask = data[0] | (data[1] << 8)
-                names = [C.RT_KINDS_REPORT[i] for i in range(16) if (mask >> i) & 1]
-                out.append(ElementValue(name="数据自报种类",
-                                        value="、".join(names) or "无",
-                                        unit="", raw=raw, editable=False))
+            mask = data[0] | (data[1] << 8)
+            names = [C.RT_KINDS_REPORT[i] for i in range(16) if (mask >> i) & 1]
+            out.append(ElementValue(name="数据自报种类",
+                                    value="、".join(names) or "无",
+                                    unit="", raw=raw, editable=False))
             for i in range((len(data) - 2) // 2):
                 iv = _safe_bcd_le(data[2 + i * 2:4 + i * 2])
                 label = C.RT_KINDS_REPORT[i] if i < len(C.RT_KINDS_REPORT) else f"#{i}"
@@ -1054,6 +1048,53 @@ def _parse_control_response(
     return out
 
 
+def _decode_week_month(b: int) -> tuple[int | None, int | None]:
+    """解析「星期月」字节（表12/表32）：D7~D5=星期(0~7)，D4~D0=月份 BCD。"""
+    wd = (b >> 5) & 0x07
+    tens = (b >> 4) & 0x01
+    units = b & 0x0F
+    if units > 9:
+        return None, None
+    month = tens * 10 + units
+    if not 1 <= month <= 12:
+        return None, None
+    return wd, month
+
+
+_WEEKDAY_CN = ("一", "二", "三", "四", "五", "六", "日")
+
+
+def _valid_calendar(year: int, month: int, day: int,
+                    hour: int, minute: int, second: int) -> bool:
+    """日历校验（含 2 月/大小月），避免 2025-02-31、25 时等假时间。"""
+    try:
+        date(year, month, day)
+    except ValueError:
+        return False
+    return 0 <= hour <= 23 and 0 <= minute <= 59 and 0 <= second <= 59
+
+
+def _fmt_clock_427(data: bytes) -> str:
+    """AFN=51H/11H 时钟（表12，6B BCD：秒 分 时 日 星期月 年）。"""
+    if len(data) < 6:
+        return f"无效时间({bytes_to_hex_compact(data)})"
+    if _is_fill(data[:6]):
+        return "-"
+    raw = bytes_to_hex_compact(data[:6])
+    fields = [safe_bcd_to_int(data[i]) for i in range(4)]
+    year = safe_bcd_to_int(data[5])
+    if any(f is None for f in fields) or year is None:
+        return f"无效时间({raw})"
+    sec, minute, hour, day = fields
+    wd, month = _decode_week_month(data[4])
+    if month is None or not _valid_calendar(2000 + year, month, day, hour, minute, sec):
+        return f"无效时间({raw})"
+    text = f"20{year:02d}-{month:02d}-{day:02d} {hour:02d}:{minute:02d}:{sec:02d}"
+    if 1 <= wd <= 7:
+        text += f" 周{_WEEKDAY_CN[wd - 1]}"
+    return text
+
+
 def _fmt_time_427(data: bytes) -> str:
     """Tp 时间标签（6.3.3.8）：前6B BCD(秒分时日月年) + 第7B BIN允许传输延时时长(min)。"""
 
@@ -1064,8 +1105,7 @@ def _fmt_time_427(data: bytes) -> str:
         return f"无效时间({bytes_to_hex_compact(data[:6])})"
     sec, min_val, hour, day, month, year = fields
     delay = data[6] if len(data) > 6 else 0
-    if not (1 <= month <= 12 and 1 <= day <= 31 and hour <= 23
-            and min_val <= 59 and sec <= 59):
+    if not _valid_calendar(2000 + year, month, day, hour, min_val, sec):
         return f"无效时间({bytes_to_hex_compact(data[:6])})"
     r = f"20{year:02d}-{month:02d}-{day:02d} {hour:02d}:{min_val:02d}:{sec:02d}"
     if delay > 0:
@@ -1799,11 +1839,20 @@ class SL427Decoder:
             elements.extend(_parse_control_response(afn_hex, data_field, warnings))
 
         elif afn_hex == "ff":
-            # FFH 用户自定义扩展：按 AFN_TP_ONLY 声明含尾部 Tp(7B)，剥离后再解析数据域
+            # 用户自定义 AFN 为 2 字节：FFH + 子功能码（§6.3.3.6/§7.6 表55）。
+            # 历史实现把第 2 字节当数据域，导致水位等整体错位（audit v3.2 F-10/v3.3）。
             ff_data = data_field
-            if len(data_field) > C.TP_LEN:
-                tp_bytes = data_field[-C.TP_LEN:]
-                ff_data = data_field[:-C.TP_LEN]
+            sub_afn = None
+            if ff_data:
+                sub_afn = ff_data[0]
+                ff_data = ff_data[1:]
+                elements.append(ElementValue(
+                    name="用户自定义子功能码", value=f"0x{sub_afn:02X}", unit="",
+                    raw=f"{sub_afn:02X}", editable=False,
+                ))
+            if len(ff_data) > C.TP_LEN:
+                tp_bytes = ff_data[-C.TP_LEN:]
+                ff_data = ff_data[:-C.TP_LEN]
                 tp_str = _fmt_time_427(tp_bytes)
             else:
                 tp_str = ""

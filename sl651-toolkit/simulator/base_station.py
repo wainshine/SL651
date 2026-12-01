@@ -20,15 +20,18 @@ class BaseStation(ABC):
         self.station_addr_hex = station_addr
         if station_type is not None:
             self.STATION_TYPE = station_type
-        self.tick = 0
+        # 模拟时间（分钟，可为小数）：由引擎按 interval/60 推进，保证 10s/90s
+        # 非整分钟间隔的模拟时间与墙钟一致（audit v3.3 / v3.2 F-26/F-29）。
+        self.time_step_minutes: float = 1.0
+        self.tick: float = 0.0
 
     @abstractmethod
     def generate_elements(self) -> list[tuple[int, float, int, int]]:
         """生成要素: [(引导符, 值, 数据字节数, 小数位数), ...]"""
         ...
 
-    def advance(self, minutes: int = 1) -> None:
-        self.tick += minutes
+    def advance(self, minutes: float = 1.0) -> None:
+        self.tick += float(minutes)
 
     @property
     def name(self) -> str:

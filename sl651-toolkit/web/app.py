@@ -12,6 +12,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from flask import Flask, jsonify, request
 
+from sl651.redact import redact_message_dict
+
 app = Flask(__name__)
 
 SL651_SAMPLE = (
@@ -496,7 +498,8 @@ def do_decode(proto: str, hex_str: str) -> dict:
     else:
         from sl427 import SL427Decoder
         r = SL427Decoder().decode_hex(hex_str)
-    return r.to_dict()
+    # 展示边界统一脱敏（CONTRACTS INV-8）：站址/密码 + elements 中密码/地址类载荷
+    return redact_message_dict(r.to_dict())
 
 
 @app.route("/", methods=["GET"])

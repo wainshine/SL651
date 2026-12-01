@@ -405,6 +405,93 @@ def test_ascii_syn_reassembly_and_partial() -> None:
     print("    ASCII SYN 9 包重组 + 分包降级 OK")
 
 
+
+# ----------------------------------------------------------------------
+# v3.3 复核修复：统一脱敏 / mqttx 成功语义 / CLI 退出码（audit_review_v3.3）
+# ----------------------------------------------------------------------
+
+def test_redact_shared_module() -> None:
+    """CONTRACTS INV-8：统一脱敏模块覆盖站址/密码/elements 密码与地址类要素。"""
+    from sl651.redact import redact_message_dict
+    raw = {
+        "center_addr": "01",
+        "station_addr": "1234567890",
+        "password": "00",
+        "elements": [
+            {"name": "水位", "value": 12.345, "raw": "45230100"},
+            {"name": "旧密码", "value": "0x1111", "raw": "1111"},
+            {"name": "新密码", "value": "0xABCD", "raw": "ABCD"},
+            {"name": "站点地址", "value": "方式1 行政区划: 110000 站址: 1", "raw": "1100000100"},
+            {"name": "主信道", "value": "IPV4 01020304050607", "raw": "0201020304050607"},
+        ],
+    }
+    out = redact_message_dict(raw)
+    assert out["password"] == "****"
+    assert out["center_addr"] == "**"
+    assert out["station_addr"].endswith("********")
+    by = {e["name"]: e for e in out["elements"]}
+    assert by["水位"]["value"] == 12.345  # 普通要素不脱敏
+    for name in ("旧密码", "新密码", "站点地址", "主信道"):
+        assert by[name]["value"] == "****" and by[name]["raw"] == "****", (name, by[name])
+    # SL427 地址域
+    out2 = redact_message_dict({"addr": "方式1 行政区划: 110000 站址: 1"})
+    assert out2["addr"].startswith("方式1") and "****" in out2["addr"]
+    print("    统一脱敏模块 OK")
+
+
+def test_mqttx_false_success() -> None:
+    """v3.2 F-25 / audit v3.3：rc=0 但输出含 ECONNREFUSED 时必须判失败。"""
+    import subprocess as sp
+    from simulator import sender as sender_mod
+
+    class _Result:
+        def __init__(self, rc, stdout="", stderr=""):
+            self.returncode = rc
+            self.stdout = stdout
+            self.stderr = stderr
+
+    orig = sender_mod.subprocess.run
+    try:
+        # 1) 连接失败的典型输出（rc 仍为 0）
+        sender_mod.subprocess.run = lambda *a, **k: _Result(
+            0, stdout="- Connecting...", stderr="✖ Error: connect ECONNREFUSED 127.0.0.1:1")
+        mq = sender_mod.MqttxSender("127.0.0.1", 1, timeout=1)
+        assert mq.send("7E7E00", "0000000001") is False, "连接失败不得返回 True"
+
+        # 2) 正常发布（无错误输出）
+        sender_mod.subprocess.run = lambda *a, **k: _Result(0, stdout="✔ Published")
+        assert mq.send("7E7E00", "0000000001") is True
+
+        # 3) 非 0 返回码
+        sender_mod.subprocess.run = lambda *a, **k: _Result(1, stderr="boom")
+        assert mq.send("7E7E00", "0000000001") is False
+    finally:
+        sender_mod.subprocess.run = orig
+    print("    mqttx 成功语义 OK")
+
+
+def test_cli_crc_exit_code() -> None:
+    """CRC 失败不得以退出码 0 掩盖；错误输出走 stderr（audit v3.3）。"""
+    import subprocess as sp
+    good = ("7E7E1000123456781234320025020003140612020000F1F1001234567848F0F01406"
+            "1202002019000055071900021538121290033D9E")
+    bad = good[:-1] + "F"  # 破坏 CRC 末位
+    cli = PROJECT_ROOT / "tools" / "decode_cli.py"
+    r_ok = sp.run([sys.executable, str(cli), "sl651", "--hex", good],
+                  capture_output=True, text=True)
+    assert r_ok.returncode == 0, (r_ok.returncode, r_ok.stderr)
+    assert "CRC 校验      : 通过" in r_ok.stdout
+    r_bad = sp.run([sys.executable, str(cli), "sl651", "--hex", bad],
+                   capture_output=True, text=True)
+    assert r_bad.returncode == 2, f"CRC 失败应退出 2，实际 {r_bad.returncode}"
+    assert "CRC" in r_bad.stderr, r_bad.stderr
+    # 错误信息不得写入 stdout
+    assert "解码失败" not in r_bad.stdout
+    # 文本输出单位不重复（"5.5 mm  mm" 回归）
+    assert "5.5 mm                    mm" not in r_ok.stdout
+    print("    CLI CRC 退出码/单位输出 OK")
+
+
 def main() -> int:
     print("=" * 60)
     print("协议契约/边界回归测试")
@@ -425,6 +512,9 @@ def main() -> int:
         ("ASCII 分类码/包号", test_ascii_compliance),
         ("YAML center/password", test_yaml_center_password),
         ("ASCII SYN 重组/降级", test_ascii_syn_reassembly_and_partial),
+        ("统一脱敏模块", test_redact_shared_module),
+        ("mqttx 成功语义", test_mqttx_false_success),
+        ("CLI CRC 退出码", test_cli_crc_exit_code),
     ]
     for name, fn in tests:
         print(f">>> {name}")

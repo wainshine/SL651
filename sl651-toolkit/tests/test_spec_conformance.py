@@ -416,6 +416,226 @@ def test_sl427_a1h_30b() -> None:
     print("    A1H 固定 30B 编码/解码 OK")
 
 
+
+# ----------------------------------------------------------------------
+# v3.3 复核修复回归（audit_review_v3.3 Batch 1）
+# 期望值来自 SL/T 427-2021 表10/表12/表32/表18/表23/表54 与
+# SL651-2014 6.6.4.4 表30，不来自当前实现输出。
+# ----------------------------------------------------------------------
+
+def test_sl427_clock_week_month_spec() -> None:
+    """表12：AFN=11H 时钟的星期月字节 = D7~D5 星期 + D4~D0 月 BCD；AFN=51H 按时钟解析。"""
+    enc = _enc427()
+    dec = _dec427()
+    # 1) 编码：10/11/12 月必须编 BCD（0x10/0x11/0x12），不能按 BIN
+    for month in (1, 5, 9, 10, 11, 12):
+        dt = datetime(2026, month, 2, 10, 20, 30)
+        frame = enc.build_set_clock(dt)
+        d = frame[10:16]
+        assert len(d) == 6, frame.hex()
+        wd = dt.weekday() + 1
+        bcd_month = ((month // 10) << 4) | (month % 10)
+        expected = ((wd & 0x07) << 5) | (bcd_month & 0x1F)
+        assert d[4] == expected, \
+            f"{month} 月星期月字节错误: 0x{d[4]:02X} != 0x{expected:02X}"
+        # 秒分时 日 BCD 检查
+        assert d[0] == 0x30 and d[1] == 0x20 and d[2] == 0x10 and d[3] == 0x02, d.hex()
+
+    # 2) 解码 AFN=51H：合规的星期五 5 月时钟（0xA5）应能解析，不得报无效时间
+    clock = bytes([0x30, 0x20, 0x10, 0x02, 0xA5, 0x26])
+    r = dec.decode(enc.build_frame(0x51, C.make_ctrl(1, 0x02), clock,
+                                   tp=bytes.fromhex("00000000000000")))
+    e = [x for x in r.elements if x.name == "站点时钟"]
+    assert e and "2026-05-02" in e[0].value and "周" in e[0].value, e
+    # 非法星期月（月 BCD 0x13）→ 无效时间
+    bad = bytes([0x30, 0x20, 0x10, 0x02, 0x13, 0x26])
+    r2 = dec.decode(enc.build_frame(0x51, C.make_ctrl(1, 0x02), bad))
+    e2 = [x for x in r2.elements if x.name == "站点时钟"]
+    assert e2 and "无效时间" in e2[0].value, e2
+    print("    时钟星期月编/解码 OK（表12）")
+
+
+def test_sl427_switch_record_month_spec() -> None:
+    """表32：切换记录「分 时 日 星期月 年」，月为 BCD（0x10~0x12 不是 16~18 月）。"""
+    from sl427.decoder import _parse_switch_record_427
+    for bcd_month, month in ((0x10, 10), (0x11, 11), (0x12, 12)):
+        wm = (5 << 5) | bcd_month
+        text = _parse_switch_record_427(bytes([0x30, 0x20, 0x10, wm, 0x26]))
+        assert f"2026-{month:02d}-10" in text, f"BCD 月 0x{bcd_month:02X} → {text}"
+    assert "2026-05-10" in _parse_switch_record_427(bytes([0x30, 0x20, 0x10, 0xA5, 0x26]))
+    assert "无效时间" in _parse_switch_record_427(bytes([0x30, 0x20, 0x31, 0x02, 0x26])), \
+        "2026-02-31 应判无效时间"
+    print("    切换记录月号 BCD + 日历校验 OK（表32）")
+
+
+def test_sl427_signed_bcd_sign_spec() -> None:
+    """符号半字节仅 0H=正 / FH=负；1H~EH 为非法数据，必须降级而不是静默清零。"""
+    from sl427.decoder import _parse_signed_bcd
+    assert _parse_signed_bcd(bytes.fromhex("450300F0"), 3)[0] == "-0.345"
+    assert _parse_signed_bcd(bytes.fromhex("45230100"), 3)[0] == "12.345"
+    # 高半字节 5 / 1 均属非法符号位；旧实现静默清零成 0.000 / 2345.678
+    assert _parse_signed_bcd(bytes.fromhex("00000050"), 3)[0] == "-"
+    assert _parse_signed_bcd(bytes.fromhex("78563412"), 3)[0] == "-"
+    print("    有符号 BCD 非法符号位降级 OK")
+
+
+def test_sl427_water_quality_order_spec() -> None:
+    """表18：位图按 bit 升序，N×4B 数据顺序与置位顺序一致；乱序入参不得换位。"""
+    from sl427.decoder import _parse_water_quality_427
+    enc = _enc427()
+    frame = enc.build_set_water_quality(0x19, [(1, 700), (0, 250)])
+    d = frame[10:]
+    elems = _parse_water_quality_427(d)
+    got = {e.name: e.value for e in elems}
+    # bit0=水温（值 250 → 25.0℃）、bit1=pH（值 700 → 7.00）
+    assert got.get("水温") == "25.0", got
+    assert got.get("pH值") == "7.00", got
+    # 重复 bit 抛 EncodeError
+    try:
+        enc.build_set_water_quality(0x19, [(0, 100), (0, 200)])
+    except EncodeError:
+        pass
+    else:
+        raise AssertionError("重复水质 bit 未抛 EncodeError")
+    print("    水质参数按位号排序 + 重复 bit 校验 OK（表18）")
+
+
+def test_sl427_ff_sub_afn_spec() -> None:
+    """§6.3.3.6：用户自定义 AFN=FFH + 子功能码（第 2 字节），数据域不得错位。"""
+    enc = _enc427()
+    dec = _dec427()
+    tp = bytes.fromhex("00000000000000")
+    frame = enc.build_frame(0xFF, C.make_ctrl(1, 0x02),
+                            b"\x01" + bytes.fromhex("45230100"), tp=tp)
+    r = dec.decode(frame)
+    wl = [e for e in r.elements if e.name == "水位"]
+    assert wl and float(wl[0].value) == 12.345, [(e.name, e.value) for e in r.elements]
+    sub = [e for e in r.elements if "子功能" in e.name]
+    assert sub and sub[0].value == "0x01", sub
+    print("    FFxx 子功能消费 OK")
+
+
+def test_sl427_bin_fields_not_fill_spec() -> None:
+    """BIN 位图/计数/码长不适用 0xAA/0xFF 缺测填充，合法值不得被吞。"""
+    enc = _enc427()
+    dec = _dec427()
+
+    def _val(afn: int, data: bytes, name_kw: str):
+        r = dec.decode(enc.build_frame(afn, C.make_ctrl(1, 0x02), data))
+        return [e.value for e in r.elements if name_kw in e.name]
+
+    assert _val(0x60, b"\xAA", "中继引导码长") == [170]
+    assert _val(0x60, b"\xFF", "中继引导码长") == [255]
+    assert _val(0x5D, bytes.fromhex("AAAA"), "事件记录") == [43690]
+
+    # 53/54/A0/A1 位图：0xAAAA 是合法位图，不得整体降级 '-'
+    for afn, kw in ((0x53, "数据自报种类"), (0x54, "实时数据种类"),
+                    (0xA0, "需查询的实时数据种类"), (0xA1, "数据自报种类")):
+        vals = _val(afn, bytes.fromhex("AAAA") + bytes(28), kw)
+        assert vals and isinstance(vals[0], str) and vals[0] != "-", (afn, vals)
+    # 54H 与 A0H 同一张表（表23）
+    v54 = _val(0x54, bytes.fromhex("0500"), "实时数据种类")
+    vA0 = _val(0xA0, bytes.fromhex("0500"), "需查询的实时数据种类")
+    assert v54 == vA0, (v54, vA0)
+    assert "雨量" in v54[0] and "流量" in v54[0], v54
+    print("    BIN 位图/计数/码长不判缺测 OK（含 54H/A0H 一致性）")
+
+
+def test_sl651_uniform_groups_spec() -> None:
+    """表30：标识符组一次 + 等长数据组重复；每组独立判负数，余数字节须告警。"""
+    from sl651.bcd import datetime_to_bcd
+    from sl651.encoder import _encode_bcd
+    enc = SL651Encoder(center_addr=1, station_addr="1234567890",
+                       password=0, station_type=0x4B)
+
+    def _body(payload: bytes) -> bytes:
+        b = (bytes([0xF1, 0xF1]) + bytes.fromhex("1234567890") + bytes([0x4B])
+             + bytes([0xF0, 0xF0]) + datetime_to_bcd(datetime(2024, 1, 1))[:5])
+        return b + payload
+
+    # 12 组 0x38 电压（2B/2 位小数）：首组首字节 0x12 恰是土壤含水量引导符
+    payload = bytes([0x38, 0x12]) + b"".join(
+        _encode_bcd(12.0 + i, 2, 2) for i in range(12))
+    r = SL651Decoder().decode(enc.build_frame(0x31, _body(payload)))
+    volts = [e for e in r.elements if e.code == "38"]
+    assert len(volts) == 12, f"应解析 12 组电压, 实际 {len(volts)}"
+    assert [e.value for e in volts] == [12.0 + i for i in range(12)]
+    assert not r.warnings, r.warnings
+
+    # 12 组全负水位（0xFF 前缀）：第 2 组起负数不得失效
+    payload = bytes([0x39, 0x23]) + b"".join(
+        _encode_bcd(-(1.0 + i / 10), 4, 3) for i in range(12))
+    r = SL651Decoder().decode(enc.build_frame(0x31, _body(payload)))
+    levels = [e.value for e in r.elements if e.code == "39"]
+    assert len(levels) == 12, f"应解析 12 组负数水位, 实际 {len(levels)}"
+    assert levels == [round(-(1.0 + i / 10), 3) for i in range(12)], levels
+
+    # 余 1 字节不足一组 → 告警
+    payload = bytes([0x39, 0x23]) + b"".join(
+        _encode_bcd(1.0 + i, 4, 3) for i in range(12)) + b"\x00"
+    r = SL651Decoder().decode(enc.build_frame(0x31, _body(payload)))
+    assert len([e for e in r.elements if e.code == "39"]) == 12
+    assert any("均匀报重复数据余" in w for w in r.warnings), r.warnings
+    print("    0x31 均匀报电压/负数/余数字节 OK（表30）")
+
+
+def test_sl651_45h_fill_no_reserved_warning_spec() -> None:
+    """45H 缺测填充（全 FF/AA）降级 '-' 时不得再报保留位非零（自相矛盾）。"""
+    import sl651.decoder as sd
+    enc = SL651Encoder(station_addr="1234567890")
+    for raw in (b"\xFF\xFF\xFF\xFF", b"\xAA\xAA\xAA\xAA"):
+        body = (bytes([0xF1, 0xF1]) + enc.station_addr_bytes
+                + bytes([0x4B, 0xF0, 0xF0]) + bytes.fromhex("2306010100")
+                + bytes([0x45, 4 << 3]) + raw)
+        msg = enc.build_frame(0x32, body)
+        r = sd.SL651Decoder().decode(msg)
+        assert len(r.elements) == 1 and r.elements[0].value == "-"
+        assert not any("保留位" in w for w in r.warnings), r.warnings
+    print("    45H 填充不再告警保留位 OK")
+
+
+def test_sl651_encoder_station_addr_spec() -> None:
+    """站点地址必须 10 位纯 HEX；含空格的 11 字符输入不得静默产出 4B 帧头。"""
+    for bad in ("12 34 5678", "12345 6789", "12-34-5678", "123456789G"):
+        try:
+            SL651Encoder(station_addr=bad)
+        except EncodeError:
+            continue
+        raise AssertionError(f"station_addr {bad!r} 未抛 EncodeError")
+    good = SL651Encoder(station_addr="1234567890")
+    assert len(good.station_addr_bytes) == 5
+    assert good.build_timing_frame([(0x39, 1.0, 4, 3)])[:14]
+    print("    station_addr 严格 10 位 HEX 校验 OK")
+
+
+def test_bcd_bounds_spec() -> None:
+    """BCD 工具边界：>1 字节入参、0 字节长度不得静默截断/返回空。"""
+    from sl651.bcd import bcd_to_int, int_to_bcd_bytes
+    for bad in (0x123, -1, 0x1A0):
+        try:
+            bcd_to_int(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"bcd_to_int({bad!r}) 未抛 ValueError")
+    for length in (0, -1):
+        try:
+            int_to_bcd_bytes(999, length)
+        except ValueError:
+            continue
+        raise AssertionError(f"int_to_bcd_bytes(999, {length!r}) 未抛 ValueError")
+    assert int_to_bcd_bytes(99, 1) == b"\x99"
+    print("    BCD 边界校验 OK")
+
+
+def test_negative_zero_spec() -> None:
+    """微负数舍入为 0 时不得编码负零（0xFF 前缀会把 0 标成负值）。"""
+    from sl651.encoder import _encode_bcd
+    assert _encode_bcd(-0.0004, 2, 3) == b"\x00\x00"
+    assert _encode_bcd(-0.0, 2, 3) == b"\x00\x00"
+    assert _encode_bcd(-0.001, 2, 3) == b"\xFF\x01"
+    print("    负零编码 OK")
+
+
 def main() -> int:
     tests = [
         ("SL427 类型表", test_sl427_type_table_spec),
@@ -430,6 +650,17 @@ def main() -> int:
         ("SL651 0x36 真实重组", test_sl651_f3_real_reassembly),
         ("SL651 下行标识符", test_sl651_downlink_ids_spec),
         ("SL651 下行命名空间", test_sl651_downlink_namespace),
+        ("SL427 时钟星期月", test_sl427_clock_week_month_spec),
+        ("SL427 切换记录月号", test_sl427_switch_record_month_spec),
+        ("SL427 有符号 BCD 符号位", test_sl427_signed_bcd_sign_spec),
+        ("SL427 水质按位排序", test_sl427_water_quality_order_spec),
+        ("SL427 FFxx 子功能", test_sl427_ff_sub_afn_spec),
+        ("SL427 BIN 字段不判缺测", test_sl427_bin_fields_not_fill_spec),
+        ("SL651 均匀报重复组", test_sl651_uniform_groups_spec),
+        ("SL651 45H 填充告警", test_sl651_45h_fill_no_reserved_warning_spec),
+        ("SL651 站点地址校验", test_sl651_encoder_station_addr_spec),
+        ("BCD 工具边界", test_bcd_bounds_spec),
+        ("负零编码", test_negative_zero_spec),
     ]
     for name, fn in tests:
         print(f">>> {name}")

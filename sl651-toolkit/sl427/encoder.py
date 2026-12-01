@@ -333,7 +333,9 @@ class SL427Encoder:
         if not 2000 <= dt.year <= 2099:
             raise EncodeError(f"dt 年份超范围(2000~2099): {dt.year}")
         wd = dt.weekday() + 1  # Python weekday: 0=周一
-        week_month = ((wd & 0x07) << 5) | (dt.month & 0x1F)
+        # 表12：D7~D5=星期(1~7)，D4~D0=月份 BCD（10~12 月须编 0x10/0x11/0x12，
+        # 不能按 BIN 写 0x0A~0x0C，否则接收端 BCD 解析非法 —— audit v3.3）
+        week_month = ((wd & 0x07) << 5) | (_bcd_byte(dt.month) & 0x1F)
         data = bytes([_bcd_byte(dt.second), _bcd_byte(dt.minute),
                        _bcd_byte(dt.hour), _bcd_byte(dt.day),
                        week_month,
@@ -432,13 +434,26 @@ class SL427Encoder:
         """
         if afn not in (0x19, 0x1A):
             raise EncodeError(f"AFN 仅支持 19H/1AH: {afn:#x}")
+        try:
+            items = [(bit, val) for bit, val in params]
+        except (TypeError, ValueError):
+            raise EncodeError(
+                f"水质参数必须为 [(bit, value), ...] 序列，当前: {params!r}") from None
         mask = 0
-        for bit, _ in params:
+        seen: set[int] = set()
+        for bit, _ in items:
             if isinstance(bit, bool) or not isinstance(bit, int) or not 0 <= bit <= 39:
                 raise EncodeError(f"水质参数位号超范围(0~39): {bit}")
+            if bit in seen:
+                raise EncodeError(f"水质参数位号重复: {bit}（同一 bit 只能出现一次）")
+            seen.add(bit)
+        # 表18：位图按位号升序，N×4B 数值顺序必须与置位顺序一致；入参乱序时
+        # 解码端会按位号升序消费 → 张冠李戴（audit v3.3）。统一按 bit 升序写入。
+        items.sort(key=lambda item: item[0])
+        for bit, _ in items:
             mask |= 1 << bit
         data = bytearray(mask.to_bytes(5, "little"))
-        for _, val in params:
+        for _, val in items:
             _check_number(val, "水质参数值")
             v = int(round(val))
             if not 0 <= v <= 99999999:

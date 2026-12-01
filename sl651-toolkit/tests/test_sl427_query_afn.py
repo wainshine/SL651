@@ -87,11 +87,16 @@ def test_52h_work_mode_response() -> None:
 
 
 def test_54h_realtime_kinds_response() -> None:
-    mask = (1 << 0) | (1 << 2)  # bit0 确认/应答, bit2 水位
+    # 表23：bit0=雨量、bit2=流量(水量)；与 AFN=A0H 同一张表（v3.2 F-11）
+    mask = (1 << 0) | (1 << 2)
     r = _decode(_resp(0x54, mask.to_bytes(2, "little")))
     e = [x for x in r.elements if x.name == "实时数据种类"]
-    assert e and "水位" in e[0].value, e
-    print("    54H 实时数据种类响应 OK")
+    assert e and "雨量" in e[0].value and "流量" in e[0].value, e
+    # 与 A0H 同 mask 一致性
+    r_a0 = _decode(_resp(0xA0, mask.to_bytes(2, "little")))
+    names_a0 = [x.value for x in r_a0.elements if "种类" in x.name]
+    assert names_a0 and names_a0[0] == e[0].value, (names_a0, e[0].value)
+    print("    54H 实时数据种类响应 OK（表23，与 A0H 一致）")
 
 
 def test_55h_recharge_remaining_response() -> None:

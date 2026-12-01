@@ -22,7 +22,8 @@ class RainStation(BaseStation):
         return self.rain_gen.raining
 
     def generate_elements(self) -> list[tuple[int, float, int, int]]:
-        daily, hourly, intensity = self.rain_gen.next(self.tick)
+        daily, hourly, intensity = self.rain_gen.next(
+            self.tick, self.time_step_minutes)
         return [
             (0x1F, self.rain_gen.previous_day_accum, 3, 1),  # 日降水量（上一日累计）
             (0x1A, hourly, 3, 1),    # 1小时降雨量

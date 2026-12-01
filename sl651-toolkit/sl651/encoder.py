@@ -58,6 +58,8 @@ def _encode_bcd(value: float, data_len: int, decimals: int) -> bytes:
         raise EncodeError(f"负数编码至少需要 2 字节（0xFF 前缀 + 数据），当前 data_len={data_len}")
     try:
         scaled = round(abs(value) * (10 ** decimals))
+        if scaled == 0:
+            negative = False  # 微负数舍入为 0 时不编码负零（0xFF 前缀表示负值）
         if negative:
             bcd = int_to_bcd_bytes(scaled, data_len - 1)
             return b"\xFF" + bcd
@@ -108,12 +110,14 @@ class SL651Encoder:
             raise EncodeError(f"center_addr 超范围(1~254): {center_addr}")
         self.center_addr = center_addr
         self.station_addr_hex = station_addr
-        if len(station_addr) != 10:
+        if not isinstance(station_addr, str) or len(station_addr) != 10:
             raise EncodeError(f"station_addr 必须为 10 位十六进制字符串，当前: {station_addr!r}")
-        try:
-            self.station_addr_bytes = bytes.fromhex(station_addr)
-        except ValueError:
-            raise EncodeError(f"station_addr 不是有效 hex: {station_addr!r}")
+        if any(ch not in "0123456789abcdefABCDEF" for ch in station_addr):
+            raise EncodeError(
+                f"station_addr 必须为 10 位纯十六进制字符（不允许空格/分隔符）: {station_addr!r}")
+        self.station_addr_bytes = bytes.fromhex(station_addr)
+        if len(self.station_addr_bytes) != 5:
+            raise EncodeError(f"station_addr 必须编码为 5 字节，当前 {len(self.station_addr_bytes)} 字节")
         if not 0 <= password <= 0xFFFF:
             raise EncodeError(f"password 超范围(0~0xFFFF): {password}")
         if not 0 <= station_type <= 0xFF:

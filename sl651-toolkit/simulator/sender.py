@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import socket
 import subprocess
 import threading
@@ -15,6 +16,15 @@ import time
 from abc import ABC, abstractmethod
 
 logger = logging.getLogger(__name__)
+
+# mqttx CLI 在连接失败时仍可能返回 0，必须结合输出判断：
+# 例：`✖ Error: connect ECONNREFUSED 127.0.0.1:1` 但 rc=0（v3.2 F-25 / audit v3.3）。
+_MQTTX_FAILURE_RE = re.compile(
+    r"(ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|"
+    r"Connection refused|connect failed|Not authorized|"
+    r"\bError:|\berror:\s|Authentication failed)",
+    re.IGNORECASE,
+)
 
 
 class SendError(Exception):
@@ -84,6 +94,12 @@ class MqttxSender(Sender):
             )
             if result.returncode != 0:
                 logger.warning("mqttx pub 失败 (rc=%d): %s", result.returncode, result.stderr.strip())
+                return False
+            combined = f"{result.stdout or ''}\n{result.stderr or ''}"
+            if _MQTTX_FAILURE_RE.search(combined):
+                # rc=0 但输出含连接/鉴权错误：不得当作发送成功（否则全量静默丢数）
+                logger.warning("mqttx pub 输出含错误标记，判定发送失败: %s",
+                               combined.strip().splitlines()[-1:] or combined.strip()[:200])
                 return False
             return True
         except FileNotFoundError:

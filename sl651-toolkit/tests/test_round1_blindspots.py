@@ -65,10 +65,9 @@ def test_hourly_invalid_count():
     for bad_count in [0, 1, 5, 11, 13, 24]:
         try:
             enc.build_hourly_frame([0.0] * bad_count, 0.0, 0.0)
-            print(f"  ❌ {bad_count}组未报错!")
-            FAILURES.append(f"小时报 {bad_count}组未抛异常")
         except EncodeError:
-            pass  # 预期行为
+            continue  # 预期行为
+        raise AssertionError(f"小时报 {bad_count} 组未抛 EncodeError")
     print("  ✅ 小时报非12组校验通过 (0/1/5/11/13/24组均抛EncodeError)")
 
 
@@ -133,16 +132,10 @@ def test_sl427_84_voltage_values():
         r = SL427Decoder().decode(f)
         assert r.crc_ok
         volt_elems = [e for e in r.elements if e.name == "电压"]
-        if volt_elems:
-            actual = float(volt_elems[0].value) if isinstance(volt_elems[0].value, str) else volt_elems[0].value
-            if abs(actual - v) > 0.02:
-                print(f"  ❌ 电压值不对: 输入{v}, 解码{actual}")
-                FAILURES.append(f"AFN=0x84 电压值 {v}→{actual}")
-            else:
-                print(f"  ✅ 电压 {v}V → 解码 {actual}V")
-        else:
-            print(f"  ❌ 未找到电池电压要素!")
-            FAILURES.append(f"AFN=0x84 电压值 {v} 未解析出要素")
+        assert volt_elems, f"AFN=0x84 电压值 {v} 未解析出要素"
+        actual = float(volt_elems[0].value) if isinstance(volt_elems[0].value, str) else volt_elems[0].value
+        assert abs(actual - v) <= 0.02, f"AFN=0x84 电压值 {v} → 解码 {actual}（偏差 >0.02）"
+        print(f"  ✅ 电压 {v}V → 解码 {actual}V")
 
 
 # ============================================================
@@ -153,14 +146,18 @@ def test_recharge_value_accuracy():
     addr = encode_address(method=1, admin_code=110108, stn_id=1284)
     enc = SL427Encoder(addr)
     dec = SL427Decoder()
+    from sl651.bcd import int_to_bcd_bytes
     for amount in [0, 1, 1234, 9999, 50000, 99999999]:
         f = enc.build_set_recharge(amount)
         r = dec.decode(f)
         assert r.crc_ok, f"充值量{amount} CRC应通过"
-        # 解码器可能不解析下行充值量数据，改为直接校验原始字节
-        data = bytes(f)[10:14]  # 数据域位置
-        print(f"    充值量 {amount:>8} → hex {data.hex().upper()}")
-    print("  ✅ 充值量数据域字节已输出（需人工对照表13小端BCE）")
+        # 表13：4B 小端 BCD；数值级断言（旧版仅打印，变异实现可假绿）
+        data = bytes(f)[10:14]
+        expected = bytes(reversed(int_to_bcd_bytes(amount, 4)))
+        assert data == expected, \
+            f"充值量 {amount} 字节错误: {data.hex().upper()} != {expected.hex().upper()}"
+        print(f"    充值量 {amount:>8} → {data.hex().upper()} OK")
+    print("  ✅ 充值量数值级断言通过（表13 小端 BCD）")
 
 
 # ============================================================
@@ -174,27 +171,26 @@ def test_edge_cases():
     for bad in ["", "hello", "GGGG", "7E", "7E7E"]:
         try:
             dec.decode_hex(bad)
-            print(f"  ❌ 异常输入'{bad}'未抛异常!")
-            FAILURES.append(f"decode_hex('{bad}') 未抛异常")
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - 预期受控异常
+            continue
+        raise AssertionError(f"decode_hex({bad!r}) 未抛受控异常")
     print("  ✅ 异常输入(空/非法/过短)均正确抛异常")
 
     # 非HEX字符
     try:
         dec.decode_hex("7E7E25XXXZZZ...")
-        print("  ❌ 非HEX字符未抛异常")
-        FAILURES.append("非HEX字符未抛异常")
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
+    else:
+        raise AssertionError("非 HEX 字符未抛受控异常")
 
     # 奇数长度
     try:
         dec.decode_hex("7E7E2")
-        print("  ❌ 奇数长度未抛异常")
-        FAILURES.append("奇数长度hex未抛异常")
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
+    else:
+        raise AssertionError("奇数长度 hex 未抛受控异常")
     print("  ✅ 非HEX/奇数长度均正确报错")
 
 

@@ -54,10 +54,12 @@ class RainGenerator:
     last_hour_tick: int = -1
     last_day_tick: int = -1
 
-    def next(self, tick: int) -> tuple[float, float, float]:
+    def next(self, tick: float, minutes: float = 1.0) -> tuple[float, float, float]:
         """生成 (日累计雨量, 小时雨量, 雨强)。
 
-        tick 为从 0 开始的分钟序号。
+        tick 为从 0 开始的模拟分钟序号（可为小数）；minutes 为本次调用代表的
+        模拟分钟数（默认 1，兼容旧调用），按 minutes 累计雨量/推进降雨过程，
+        避免 300s 间隔被当成 1 分钟累计（v3.2 F-26）。
         """
         # 日重置（每 1440 分钟）
         if self.last_day_tick < 0:
@@ -80,15 +82,22 @@ class RainGenerator:
             self.rain_remaining_minutes = random.randint(10, 120)
             self.rain_intensity = random.uniform(0.05, 1.5)
 
+        minutes = max(0.0, float(minutes))
         if self.raining:
-            self.rain_remaining_minutes -= 1
+            self.rain_remaining_minutes -= minutes
             if self.rain_remaining_minutes <= 0:
+                # 降雨结束：强度必须归零，且不得再被扰动，否则会留下
+                # 永远不归零的“幽灵降雨”在晴天持续累计（audit v3.3）。
                 self.raining = False
                 self.rain_intensity = 0.0
-            # 强度小幅波动
-            self.rain_intensity = max(0, self.rain_intensity + random.gauss(0, 0.05))
+            else:
+                # 强度小幅波动，幅度按分钟数开方缩放（近似随机游走）
+                self.rain_intensity = max(
+                    0.0,
+                    self.rain_intensity + random.gauss(0, 0.05 * (minutes ** 0.5)),
+                )
 
-        increment = self.rain_intensity  # 每分钟增量
+        increment = self.rain_intensity * minutes  # 本次调用累计的分钟雨量
         self.daily_accum += increment
         self.hourly_accum += increment
         self.total_accum += increment

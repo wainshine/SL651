@@ -186,6 +186,140 @@ def test_rain_total_accum_nonresetting() -> None:
           f"上一日:{prev_day}, 累计:{v1}->{total_after})")
 
 
+
+# ----------------------------------------------------------------------
+# v3.3 复核修复：幽灵降雨/时间步长、引擎生命周期、interval 校验
+# ----------------------------------------------------------------------
+
+def test_rain_ghost_and_time_step() -> None:
+    """降雨结束不得留下幽灵雨强；按 minutes 累计（300s 间隔按 5 分钟计）。"""
+    import random
+    from simulator.generators import RainGenerator
+
+    # 1) 干期幽灵：任一 seed 下，降雨结束那一 tick 后强度必须为 0，且后续晴天不累计
+    ghost = []
+    for seed in range(100):
+        random.seed(seed)
+        g = RainGenerator(raining=True, rain_intensity=1.0,
+                          rain_remaining_minutes=1)
+        g.next(0)  # 本次结束（remaining 1 - 1 = 0）
+        if g.raining or g.rain_intensity != 0.0:
+            ghost.append((seed, g.raining, g.rain_intensity))
+    assert not ghost, f"降雨结束后仍有幽灵雨强: {ghost[:3]}"
+
+    # 结束后进入晴天：屏蔽“再次起雨”的随机事件，确认晴天不再累计
+    from unittest.mock import patch
+    import simulator.generators as _gen_mod
+    random.seed(0)
+    g = RainGenerator(raining=True, rain_intensity=1.0,
+                      rain_remaining_minutes=1)
+    g.next(0)  # 本次降雨结束
+    before = g.daily_accum
+    with patch.object(_gen_mod.random, "random", return_value=1.0):
+        for tick in range(1, 61):
+            g.next(tick)
+    assert not g.raining, "屏蔽起雨后不应再下雨"
+    assert g.daily_accum == before, f"晴天仍在累计幽灵雨量: {before} → {g.daily_accum}"
+
+    # 2) 时间步长：1mm/min × 5 分钟 = 5mm（±强度扰动量级）
+    random.seed(42)
+    g2 = RainGenerator(raining=True, rain_intensity=1.0,
+                       rain_remaining_minutes=1000)
+    d1, _h, _i = g2.next(0, 5.0)
+    assert 4.0 <= d1 <= 6.0, f"5 分钟步长累计应≈5mm，实际 {d1}"
+    d2, _h, _i = g2.next(5, 5.0)
+    assert 8.0 <= d2 <= 12.0, f"10 分钟累计应≈10mm，实际 {d2}"
+    print("    幽灵降雨/时间步长 OK")
+
+
+def test_engine_lifecycle() -> None:
+    """引擎 stop() 可停、拒绝二次 start、致命错误向上抛出（v3.2 F-27/F-28）。"""
+    import threading
+    import time
+    from simulator.sender import SendError
+
+    class _S:
+        def __init__(self):
+            self.n = 0
+
+        def send(self, hex_msg, station_addr=""):
+            self.n += 1
+            return True
+
+        def close(self):
+            pass
+
+    class _Fail(_S):
+        def send(self, hex_msg, station_addr=""):
+            raise SendError("模拟 mqttx 缺失")
+
+    # 1) stop() 让 start() 退出
+    s = _S()
+    eng = SimulatorEngine(s)
+    eng.add_station(WaterLevelStation("1234567890"), interval=0.05)
+    th = threading.Thread(target=eng.start, daemon=True)
+    th.start()
+    time.sleep(0.3)
+    assert th.is_alive(), "start() 应在运行"
+    eng.stop()
+    th.join(timeout=2)
+    assert not th.is_alive(), "stop() 后 start() 线程未退出"
+    n_after = s.n
+    time.sleep(0.15)
+    assert s.n == n_after, "stop() 后仍有站点线程在发送"
+
+    # 2) 二次 start 拒绝
+    eng2 = SimulatorEngine(_S())
+    eng2.add_station(WaterLevelStation("1234567890"), interval=0.05)
+    th2 = threading.Thread(target=lambda: eng2.start(), daemon=True)
+    th2.start()
+    time.sleep(0.15)
+    try:
+        eng2.start()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("重复 start() 未抛 RuntimeError")
+    finally:
+        eng2.stop()
+        th2.join(timeout=2)
+
+    # 3) 子线程致命错误向上抛
+    eng3 = SimulatorEngine(_Fail())
+    eng3.add_station(WaterLevelStation("1234567890"), interval=0.05)
+    try:
+        eng3.start()
+    except SendError:
+        pass
+    else:
+        raise AssertionError("站点 SendError 未向上传播")
+    print("    引擎生命周期 OK")
+
+
+def test_interval_validation() -> None:
+    """interval 必须为有限正数：NaN/0/负数不得进入引擎（audit v3.3 忙循环）。"""
+    import math
+    eng = SimulatorEngine(RecordingSender())
+    for bad in (float("nan"), float("inf"), 0, -1, 0.0):
+        try:
+            eng.add_station(WaterLevelStation("1234567890"), interval=bad)
+        except (ValueError, RuntimeError):
+            continue
+        raise AssertionError(f"interval={bad!r} 未拒绝")
+    eng.add_station(WaterLevelStation("1234567890"), interval=300)
+    assert len(eng.runners) == 1
+    # CLI 校验同样拒绝 NaN
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    import simulate_cli
+    for bad in (float("nan"), float("inf"), 0, -5, "300"):
+        try:
+            simulate_cli._validate_interval(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"simulate_cli interval={bad!r} 未拒绝")
+    print("    interval 校验 OK")
+
+
 def main() -> int:
     print("=" * 60)
     print("模拟器端到端集成测试")
@@ -196,6 +330,9 @@ def main() -> int:
         ("引擎站点注册", test_engine_add_station),
         ("TcpSender 端到端", test_tcp_sender_end_to_end),
         ("0x26 不归零累计", test_rain_total_accum_nonresetting),
+        ("幽灵降雨/时间步长", test_rain_ghost_and_time_step),
+        ("引擎生命周期", test_engine_lifecycle),
+        ("interval 校验", test_interval_validation),
     ]
     for name, fn in tests:
         print(f">>> {name}")
