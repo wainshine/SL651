@@ -492,6 +492,56 @@ def test_cli_crc_exit_code() -> None:
     print("    CLI CRC 退出码/单位输出 OK")
 
 
+
+def test_sl427_downlink_redaction_and_display() -> None:
+    """v1.7.0：下行命令帧脱敏（新密码/PW）+ 重组报文 CRC 语义展示。"""
+    import time
+    enc = _enc427()
+    cli = PROJECT_ROOT / "tools" / "decode_cli.py"
+
+    # 1) CLI JSON：修改密码帧 → 新密码/密码PW 均脱敏
+    frame = enc.build_change_password(1234)
+    out = subprocess.run([sys.executable, str(cli), "sl427",
+                          "--hex", frame.hex(), "-o", "json"],
+                         capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    r0 = json.loads(out.stdout)["results"][0]
+    by_name = {e["name"]: e for e in r0["elements"]}
+    assert "新密码" in by_name and "密码PW" in by_name, by_name
+    for name in ("新密码", "密码PW"):
+        assert by_name[name]["value"] == "****" and by_name[name]["raw"] == "****", by_name[name]
+
+    # 2) CLI 文本：同样脱敏
+    out_txt = subprocess.run([sys.executable, str(cli), "sl427", "--hex", frame.hex()],
+                             capture_output=True, text=True)
+    assert out_txt.returncode == 0
+    assert "新密码" in out_txt.stdout and "****" in out_txt.stdout
+    assert "1234" not in out_txt.stdout.split("新密码")[1].splitlines()[0]
+
+    # 3) 重组报文展示：分片逐片通过 / 歧义不可信
+    sys.path.insert(0, str(PROJECT_ROOT / "tools"))
+    from decode_cli import format_sl427
+    payload = bytes.fromhex("6012") + bytes.fromhex("0100") + bytes.fromhex("0200")
+    p2 = enc.build_frame(0xB0, make_ctrl(dir_=1, func_code=0x0D, div=1),
+                         payload[:3], divs=2)
+    p1 = enc.build_frame(0xB0, make_ctrl(dir_=1, func_code=0x0D, div=1),
+                         payload[3:], divs=1)
+    d = SL427Decoder()
+    msgs = d.feed(p2) + d.feed(p1)
+    assert len(msgs) == 1
+    text = format_sl427(msgs[0])
+    assert "分片逐片通过" in text and "0x00 / 0x00" not in text, text
+
+    d2 = SL427Decoder(reassembly_gap_s=0.05)
+    assert d2.feed(p2) == []
+    time.sleep(0.12)
+    ambiguous = d2.feed(p1)
+    assert len(ambiguous) == 1 and ambiguous[0].reassembly_ambiguous
+    text2 = format_sl427(ambiguous[0])
+    assert "不可信" in text2 and "重组" in text2, text2
+    print("    下行脱敏 + 重组 CRC 语义展示 OK")
+
+
 def main() -> int:
     print("=" * 60)
     print("协议契约/边界回归测试")
@@ -515,6 +565,7 @@ def main() -> int:
         ("统一脱敏模块", test_redact_shared_module),
         ("mqttx 成功语义", test_mqttx_false_success),
         ("CLI CRC 退出码", test_cli_crc_exit_code),
+        ("SL427 下行脱敏/重组展示", test_sl427_downlink_redaction_and_display),
     ]
     for name, fn in tests:
         print(f">>> {name}")

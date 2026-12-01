@@ -229,7 +229,20 @@ def test_sl427_downlink() -> None:
     r2 = SL427Decoder().decode(f2)
     assert r2.crc_ok
     assert "下行" in r2.direction
-    print("    OK")
+    assert [e.name for e in r2.elements] == ["下行报文"], r2.elements
+
+    # v1.7.0 F-23：下行命令帧结构化回显（时钟 + AUX PW/Tp）
+    from datetime import datetime as _dt
+    r3 = SL427Decoder().decode(enc.build_set_clock(_dt(2026, 5, 2, 10, 20, 30)))
+    vals = {e.name: e.value for e in r3.elements}
+    assert vals.get("设置时钟", "").startswith("2026-05-02"), vals
+    assert "密码PW" in vals and "时间标签Tp" in vals, vals
+    r4 = SL427Decoder().decode(enc.build_set_recharge(1234))
+    assert {e.name: e.value for e in r4.elements}.get("本次充值量") == 1234
+    # 下行 PW/新密码等在 CLI/Web 展示层脱敏（此处只验证结构化字段名）
+    r5 = SL427Decoder().decode(enc.build_change_password(1234))
+    assert any(e.name == "新密码" for e in r5.elements), r5.elements
+    print("    OK（下行结构化回显 + AUX）")
 
 
 def test_sl651_downlink_frames() -> None:

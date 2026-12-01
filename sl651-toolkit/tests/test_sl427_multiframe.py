@@ -280,6 +280,57 @@ def test_div_invalid_bcd_degrades() -> None:
     print("    DIV 非法 BCD 降级原始摘要 OK")
 
 
+
+
+# ----------------------------------------------------------------------
+# v3.2 F-13 / F-21：重组歧义标记与 crc 语义（v1.7.0）
+# ----------------------------------------------------------------------
+
+def test_reassembly_ambiguity_marked() -> None:
+    """陈旧高分片 + 新末片不得输出 crc_ok=True 的“完整报文”（v3.2 F-13）。"""
+    import time
+    enc = _enc()
+    payload = bytes.fromhex("6012") + bytes.fromhex("0100") + bytes.fromhex("0200")
+    p2 = _packet(enc, 0xB0, payload[:3], 2)
+    p1 = _packet(enc, 0xB0, payload[3:], 1)
+
+    d = SL427Decoder(reassembly_gap_s=0.05)
+    assert d.feed(p2) == []
+    time.sleep(0.12)  # 模拟陈旧高分片与新末片来自不同报文
+    out = d.feed(p1)
+    assert len(out) == 1, out
+    msg = out[0]
+    assert msg.reassembled and msg.packet_count == 2
+    assert msg.reassembly_ambiguous, "应标记重组歧义"
+    assert msg.crc_ok is False, "歧义组不得 crc_ok=True"
+    assert msg.crc_scope == "fragment"
+    assert any("歧义" in w for w in msg.warnings), msg.warnings
+    dd = msg.to_dict()
+    assert dd["reassembly_ambiguous"] is True and dd["crc_scope"] == "fragment"
+    assert dd["crc_ok"] is False
+    print("    重组歧义标记 + crc_ok=False OK")
+
+    # 快速连续两片（正常突发）不得误判
+    d2 = SL427Decoder(reassembly_gap_s=0.05)
+    out = d2.feed(_packet(enc, 0xB0, payload[:3], 2)) + d2.feed(p1)
+    assert len(out) == 1 and not out[0].reassembly_ambiguous and out[0].crc_ok
+    print("    正常突发不误判 OK")
+
+
+def test_strict_reassembly_drops_ambiguous() -> None:
+    """strict_reassembly=True：歧义组直接丢弃并写 errors（不输出不可信报文）。"""
+    import time
+    enc = _enc()
+    payload = bytes.fromhex("6012") + bytes.fromhex("0100") + bytes.fromhex("0200")
+    d = SL427Decoder(reassembly_gap_s=0.05, strict_reassembly=True)
+    assert d.feed(_packet(enc, 0xB0, payload[:3], 2)) == []
+    time.sleep(0.12)
+    out = d.feed(_packet(enc, 0xB0, payload[3:], 1))
+    assert out == [], "严格模式应丢弃歧义组"
+    assert d.dropped_frames >= 1
+    assert any("歧义" in e for e in d.errors), d.errors
+    print("    strict_reassembly 丢弃歧义组 OK")
+
 def main() -> int:
     print("=" * 60)
     print("SL427 分帧重组测试")
@@ -300,6 +351,8 @@ def main() -> int:
         ("B1 解析", test_b1_solid_storage_parse),
         ("84 超长", test_84_overlong_warning),
         ("DIV 非法 BCD", test_div_invalid_bcd_degrades),
+        ("重组歧义标记", test_reassembly_ambiguity_marked),
+        ("严格模式丢弃歧义", test_strict_reassembly_drops_ambiguous),
     ]
     for name, fn in tests:
         print(f">>> {name}")

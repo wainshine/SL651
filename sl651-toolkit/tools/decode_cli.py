@@ -131,11 +131,18 @@ def format_sl427(result, show_raw: bool = False) -> str:
     lines.append(f"控制功能码    : {result.ctrl_func_name}")
     lines.append(f"地址          : {_mask_addr(result.addr_display)}")
     lines.append(f"AFN           : 0x{result.afn:02X} ({result.afn_name})")
-    lines.append(f"用户数据长度  : {result.data_len} 字节")
-    lines.append(
-        f"CRC8 校验     : {'通过' if result.crc_ok else '失败'} "
-        f"(接收=0x{result.crc_recv:02X}, 计算=0x{result.crc_calc:02X})"
-    )
+    if getattr(result, "reassembled", False):
+        lines.append(f"重组数据长度  : {result.data_len} 字节（分片 {result.packet_count} 片）")
+        if getattr(result, "reassembly_ambiguous", False):
+            lines.append("CRC8 校验     : 不可信（分帧重组歧义，各分片 CRC 已逐片校验）")
+        else:
+            lines.append("CRC8 校验     : 分片逐片通过（重组报文无整帧 CRC）")
+    else:
+        lines.append(f"用户数据长度  : {result.data_len} 字节")
+        lines.append(
+            f"CRC8 校验     : {'通过' if result.crc_ok else '失败'} "
+            f"(接收=0x{result.crc_recv:02X}, 计算=0x{result.crc_calc:02X})"
+        )
     for w in getattr(result, "warnings", []) or []:
         lines.append(f"告警          : {w}")
     lines.append("-" * 72)

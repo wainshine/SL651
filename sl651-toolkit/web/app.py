@@ -476,8 +476,15 @@ def frame_info(result: dict) -> dict:
     if "frame_length" in result:
         info["帧长度"] = f"{result['frame_length']} 字节"
     if "data_len" in result:
-        info["用户数据长度"] = f"{result['data_len']} 字节"
-    if "crc_ok" in result:
+        info["重组数据长度" if result.get("reassembled") else "用户数据长度"] = \
+            f"{result['data_len']} 字节"
+    if result.get("reassembled"):
+        info["重组分片数"] = str(result.get("packet_count", 0))
+        if result.get("reassembly_ambiguous"):
+            info["重组歧义"] = "是（CRC 不可信）"
+    if result.get("reassembled"):
+        info["CRC（分片）"] = "逐片通过" if result.get("crc_ok") else "歧义（不可信）"
+    elif "crc_ok" in result:
         crc_pair = ""
         if "crc_received" in result:
             crc_pair = f"{result['crc_received']} / {result['crc_calculated']}"

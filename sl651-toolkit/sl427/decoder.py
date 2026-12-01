@@ -57,6 +57,10 @@ class DecodedMessage:
     frame_length: int = 0
     reassembled: bool = False
     packet_count: int = 0
+    #: 重组报文 CRC 语义：frame=整帧 CRC；fragment=各分片逐片 CRC（crc_calc/crc_recv 无意义，置 0）
+    crc_scope: str = "frame"
+    #: 分帧重组歧义：分片可能来自不同报文（协议无报文标识），为 True 时 crc_ok 恒为 False
+    reassembly_ambiguous: bool = False
     warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -77,6 +81,8 @@ class DecodedMessage:
             "data_len": self.data_len,
             "reassembled": self.reassembled,
             "packet_count": self.packet_count,
+            "crc_scope": self.crc_scope,
+            "reassembly_ambiguous": self.reassembly_ambiguous,
             "warnings": list(self.warnings),
         }
 
@@ -1158,6 +1164,211 @@ def _build_byte_map(bytes_list: list[int]) -> str:
     return " ".join(parts)
 
 
+#: 下行帧 AFN 中 AUX = PW(2B) + Tp(7B) 的族（附录 B：参数/控制/配置命令帧）。
+_DOWNLINK_AUX9_AFNS = (
+    frozenset(range(0x10, 0x50))
+    | frozenset(range(0x90, 0x97))
+    | frozenset({0xA0, 0xA1, 0xA2})
+)
+
+_WORK_MODE_NAMES = {0: "兼容", 1: "自报", 2: "查询/应答", 3: "调试"}
+
+
+def _dl_el(name: str, value, raw: bytes, unit: str = "", **kw) -> ElementValue:
+    return ElementValue(name=name, value=value, unit=unit,
+                        raw=bytes_to_hex_compact(raw), editable=False, **kw)
+
+
+def _parse_downlink_d(
+    afn: int, func_code: int, d: bytes, warnings: list[str],
+) -> tuple[list[ElementValue], int | None]:
+    """按下行 AFN 解析数据域 D；返回 (elements, consumed)。consumed=None 表示未定义解析。"""
+    out: list[ElementValue] = []
+
+    # ---- 查询帧（50H~65H，无 AUX） ----
+    if 0x50 <= afn <= 0x65:
+        if afn == 0x61:
+            if d:
+                out.append(_dl_el("图片编号", d[0], d[:1]))
+            return out, len(d)
+        if d:
+            out.append(_dl_el("查询参数", bytes_to_hex_compact(d), d))
+            warnings.append(f"下行查询 AFN=0x{afn:02X} 的查询参数未定义解析，按原始字节显示")
+        return out, len(d)
+
+    # ---- 参数设置（10H~4FH） ----
+    if afn == 0x10:
+        if len(d) >= 5:
+            out.append(_dl_el("设置地址", _format_addr(d[:5]), d[:5]))
+        return out, min(5, len(d))
+    if afn == 0x11:
+        if len(d) >= 6:
+            out.append(_dl_el("设置时钟", _fmt_clock_427(d[:6]), d[:6], is_time=True))
+        return out, min(6, len(d))
+    if afn == 0x12:
+        if d:
+            out.append(_dl_el("设置工作模式", _WORK_MODE_NAMES.get(d[0], f"未知(0x{d[0]:02X})"), d[:1]))
+        return out, min(1, len(d))
+    if afn == 0x15:
+        v = _safe_bcd_le(d[:4]) if len(d) >= 4 else None
+        out.append(_dl_el("本次充值量", v if v is not None else "-", d[:4], "m³"))
+        return out, min(4, len(d))
+    if afn == 0x16:
+        v = _safe_bcd_le(d[:3]) if len(d) >= 3 else None
+        out.append(_dl_el("剩余水量报警值", v if v is not None else "-", d[:3], "m³"))
+        return out, min(3, len(d))
+    if afn == 0x17:
+        pos = 0
+        idx = 0
+        while pos + 7 <= len(d):
+            seg = d[pos:pos + 7]
+            base = _safe_bcd_le(seg[:2] + bytes([seg[2] & 0x7F]))
+            base = None if base is None else (-base if seg[2] & 0x80 else base)
+            lower = _safe_bcd_le(seg[3:5])
+            upper = _safe_bcd_le(seg[5:7])
+            out.append(_dl_el(f"水位基值[{idx}]",
+                              "-" if base is None else f"{base / 100:.2f}", seg[:3], "m"))
+            out.append(_dl_el(f"水位下限[{idx}]",
+                              "-" if lower is None else f"{lower / 100:.2f}", seg[3:5], "m"))
+            out.append(_dl_el(f"水位上限[{idx}]",
+                              "-" if upper is None else f"{upper / 100:.2f}", seg[5:7], "m"))
+            pos += 7
+            idx += 1
+        return out, pos
+    if afn == 0x18:
+        pos = 0
+        idx = 0
+        while pos + 8 <= len(d):
+            seg = d[pos:pos + 8]
+            upper = _safe_bcd_le(seg[:4])
+            lower = _safe_bcd_le(seg[4:8])
+            out.append(_dl_el(f"水压上限[{idx}]",
+                              "-" if upper is None else f"{upper / 100:.2f}", seg[:4], "kPa"))
+            out.append(_dl_el(f"水压下限[{idx}]",
+                              "-" if lower is None else f"{lower / 100:.2f}", seg[4:8], "kPa"))
+            pos += 8
+            idx += 1
+        return out, pos
+    if afn in (0x19, 0x1A):
+        prefix = "水质上限" if afn == 0x19 else "水质下限"
+        elems, consumed = _parse_water_quality(d, warnings=warnings)
+        for e in elems:
+            e.name = f"{prefix}:{e.name}"
+        return elems, consumed
+    if afn == 0x1B:
+        pos = 0
+        idx = 0
+        while pos + 5 <= len(d):
+            v = _safe_bcd_le(d[pos:pos + 5])
+            out.append(_dl_el(f"水量初始值[{idx}]", "-" if v is None else v, d[pos:pos + 5], "m³"))
+            pos += 5
+            idx += 1
+        return out, pos
+    if afn == 0x1C:
+        out.append(_dl_el("中继引导码长值", d[0] if d else "-", d[:1], "s"))
+        return out, min(1, len(d))
+    if afn == 0x1D:
+        pos = 0
+        idx = 0
+        while pos + 5 <= len(d):
+            out.append(_dl_el(f"转发站地址[{idx + 1}]", _format_addr(d[pos:pos + 5]), d[pos:pos + 5]))
+            pos += 5
+            idx += 1
+        return out, pos
+    if afn == 0x1E:
+        if d:
+            out.append(_dl_el("中继自动切换/自报", f"0x{d[0]:02X}", d[:1]))
+        return out, min(1, len(d))
+    if afn == 0x1F:
+        pos = 0
+        idx = 0
+        while pos + 5 <= len(d):
+            seg = d[pos:pos + 5]
+            v = _safe_bcd_le(seg[:4])
+            if v is not None:
+                if (seg[4] & 0xC0) == 0xC0:
+                    v = -v
+                unit = "m³/h" if (seg[4] & 0x30) == 0x30 else "m³/s"
+                val: float | str = f"{v / 1000:.3f}"
+            else:
+                unit, val = "m³/s", "-"
+            out.append(_dl_el(f"流量参数上限[{idx}]", val, seg, unit))
+            pos += 5
+            idx += 1
+        return out, pos
+    if afn == 0x20:
+        if len(d) >= 3:
+            category, index = (d[0] >> 4) & 0x0F, d[0] & 0x0F
+            thr = _safe_bcd_le(d[2:3])
+            out.append(_dl_el("启报阈值参数类别", category, d[:1]))
+            out.append(_dl_el("参数编号", index, d[:1]))
+            out.append(_dl_el("固态存储间隔", d[1], d[1:2], "min"))
+            out.append(_dl_el("雨量启报阈值", "-" if thr is None else f"{thr / 10:.1f}", d[2:3], "mm"))
+        return out, min(3, len(d))
+    if afn in (0x30, 0x31):
+        out.append(_dl_el("IC卡功能", "有效" if afn == 0x30 else "取消", b""))
+        return out, 0
+
+    # ---- 控制命令（90H~96H） ----
+    if afn == 0x90:
+        code = d[0] if d else None
+        val = {0x01: "复位参数和状态", 0x02: "恢复出厂设置"}.get(code, f"0x{code:02X}" if code is not None else "-")
+        out.append(_dl_el("复位命令", val, d[:1]))
+        return out, min(1, len(d))
+    if afn == 0x91:
+        if d:
+            names = [n for bit, n in ((0, "雨量"), (1, "水位"), (2, "水量")) if (d[0] >> bit) & 1]
+            out.append(_dl_el("清空历史数据", "、".join(names) or "无", d[:1]))
+        return out, min(1, len(d))
+    if afn in (0x92, 0x93):
+        if d:
+            kind = "阀门/闸门" if ((d[0] >> 4) & 0x0F) == 0x0F else "水泵"
+            action = "启动" if afn == 0x92 else "关闭"
+            out.append(_dl_el(f"{action}{kind}", f"编号{(d[0] & 0x0F)}", d[:1]))
+        return out, min(1, len(d))
+    if afn in (0x94, 0x95):
+        if d:
+            low = d[0] & 0x0F
+            target = "A机" if low == 0x09 else ("B机" if low == 0x06 else f"0x{low:02X}")
+            label = "切换通信机" if afn == 0x94 else "切换中继工作机"
+            out.append(_dl_el(label, target, d[:1]))
+        return out, min(1, len(d))
+    if afn == 0x96:
+        v = _safe_bcd_le(d[:2]) if len(d) >= 2 else None
+        out.append(_dl_el("新密码", v if v is not None else "-", d[:2]))
+        return out, min(2, len(d))
+
+    # ---- 配置（A0H~A2H） ----
+    if afn == 0xA0:
+        if len(d) >= 2:
+            mask = d[0] | (d[1] << 8)
+            names = [C.RT_KINDS_QUERY[i] for i in range(16) if (mask >> i) & 1]
+            out.append(_dl_el("需查询的实时数据种类", "、".join(names) or "无", d[:2]))
+        return out, min(2, len(d))
+    if afn == 0xA1:
+        if len(d) >= 2:
+            mask = d[0] | (d[1] << 8)
+            names = [C.RT_KINDS_REPORT[i] for i in range(16) if (mask >> i) & 1]
+            out.append(_dl_el("数据自报种类", "、".join(names) or "无", d[:2]))
+            pos = 2
+            idx = 0
+            while pos + 2 <= len(d):
+                iv = _safe_bcd_le(d[pos:pos + 2])
+                out.append(_dl_el(f"自报间隔[{idx}]", iv if iv is not None else "-", d[pos:pos + 2], "min"))
+                pos += 2
+                idx += 1
+            return out, len(d)
+        return out, len(d)
+    if afn == 0xA2:
+        ch = _parse_channel_427(d)
+        return ch, len(d)
+
+    # ---- 未定义的下行 AFN：保留原始字节 ----
+    warnings.append(f"下行 AFN=0x{afn:02X} 未定义数据域解析，已按原始字节显示")
+    if d:
+        out.append(_dl_el("数据域", bytes_to_hex_compact(d), d))
+    return out, len(d)
+
 class SL427Decoder:
     """SL427 报文解码器。"""
 
@@ -1165,10 +1376,23 @@ class SL427Decoder:
     #: 83/61 图片帧可能使用 §6.3.3.2b 的 L×1K 语义，未证前不重组。
     _DIV_REASSEMBLE_AFNS = frozenset({0xB0, 0xB1, 0x84})
 
-    def __init__(self, allow_single_div: bool = False) -> None:
+    def __init__(
+        self,
+        allow_single_div: bool = False,
+        strict_reassembly: bool = False,
+        reassembly_gap_s: float = 2.0,
+        reassembly_span_s: float = 30.0,
+    ) -> None:
         # 单帧 DIVS=1 与「多帧末片」在协议层无法区分；默认不解析孤立 DIVS=1，
         # 避免前序分片丢失/坏 CRC 时把末片当完整报文（宁可少给，不可错给）。
         self.allow_single_div = allow_single_div
+        # 协议无报文标识：陈旧高分片 + 新末片可拼出“完整”组。分片到达间隔/
+        # 组内跨度超过阈值时判定重组歧义（v3.2 F-13 / audit v3.3）：
+        #   strict_reassembly=False（默认）→ 输出 crc_ok=False + reassembly_ambiguous=True 并告警；
+        #   strict_reassembly=True → 直接丢弃该组并写 errors，不输出不可信报文。
+        self.strict_reassembly = strict_reassembly
+        self.reassembly_gap_s = float(reassembly_gap_s)
+        self.reassembly_span_s = float(reassembly_span_s)
         self._buf = b""
         self._pending: dict[tuple, dict[int, bytes]] = {}
         self._pending_meta: dict[tuple, dict] = {}
@@ -1304,7 +1528,7 @@ class SL427Decoder:
             self._pending_meta.pop(key, None)
             meta = None
         if meta is None:
-            meta = {"created": now, "updated": now, "warnings": []}
+            meta = {"created": now, "updated": now, "warnings": [], "arrivals": {}}
             self._pending_meta[key] = meta
         else:
             meta["updated"] = now
@@ -1312,8 +1536,10 @@ class SL427Decoder:
 
         if divs in group and group[divs] != frame:
             group.clear()
+            meta.setdefault("arrivals", {}).clear()
             meta["warnings"].append(f"DIVS={divs} 内容变化，重置该分帧组")
         group[divs] = frame
+        meta.setdefault("arrivals", {})[divs] = now
         if max(group) == 1 and not self.allow_single_div:
             if not any("孤立" in w for w in meta["warnings"]):
                 meta["warnings"].append(
@@ -1331,14 +1557,30 @@ class SL427Decoder:
         max_div = max(group)
         if max_div == 1 and not self.allow_single_div:
             return []  # 保留待确认；避免把多帧末片误当单帧
+
+        # 重组歧义判定（v3.2 F-13）：协议无报文标识，陈旧高分片 + 新末片可满足
+        # {1..max} 从而被误判为“完整组”。分片到达间隔/组内跨度超过阈值即判定歧义：
+        # 正常多帧报文在同一突发内到达（间隔毫秒级），陈旧组会明显超阈。
+        arrivals = sorted(meta.get("arrivals", {}).values())
+        gap = max((b - a for a, b in zip(arrivals, arrivals[1:])), default=0.0)
+        span = (arrivals[-1] - arrivals[0]) if arrivals else 0.0
+        ambiguous = gap > self.reassembly_gap_s or span > self.reassembly_span_s
+
         frames = [group[i] for i in range(max_div, 0, -1)]
         group_warnings = list(meta["warnings"])
         del self._pending[key]
         del self._pending_meta[key]
-        return [self._decode_div_reassembled(frames, ctrl, group_warnings)]
+        if ambiguous and self.strict_reassembly:
+            self._record_error(
+                f"分帧重组歧义：{len(frames)} 片组分片到达间隔 {gap:.2f}s / "
+                f"跨度 {span:.2f}s（可能跨报文），已按 strict_reassembly 丢弃")
+            return []
+        return [self._decode_div_reassembled(
+            frames, ctrl, group_warnings, ambiguous=ambiguous, gap=gap, span=span)]
 
     def _decode_div_reassembled(
-        self, frames: list[bytes], ctrl: dict, group_warnings: list[str]
+        self, frames: list[bytes], ctrl: dict, group_warnings: list[str],
+        *, ambiguous: bool = False, gap: float = 0.0, span: float = 0.0,
     ) -> DecodedMessage:
         """直接把分片 D 送进解析管线，不再合成受 255B 限制的单帧。"""
         first = frames[0]
@@ -1353,8 +1595,15 @@ class SL427Decoder:
         warnings.insert(
             0,
             f"多帧重组（{len(frames)} 片），各分片 CRC 已逐片校验；"
-            "协议无报文标识，存在跨报文混组残余风险",
+            "协议无报文标识，crc_ok 仅表示逐片 CRC 通过",
         )
+        if ambiguous:
+            warnings.insert(
+                0,
+                f"分帧重组歧义：分片到达间隔 {gap:.2f}s / 组内跨度 {span:.2f}s"
+                f"（阈值 {self.reassembly_gap_s}s/{self.reassembly_span_s}s），"
+                "可能由不同报文的分片拼成；crc_ok 已置 False，数据不可直接采信",
+            )
         warnings.extend(group_warnings)
         direction = "上行（遥测站→中心站）" if logical_ctrl["dir"] else "下行（中心站→遥测站）"
         return DecodedMessage(
@@ -1370,12 +1619,14 @@ class SL427Decoder:
             data_len=len(payload),
             crc_calc=0,
             crc_recv=0,
-            crc_ok=True,
+            crc_ok=not ambiguous,
+            crc_scope="fragment",
             elements=elements,
             special_info=special_info,
             byte_map="",
             frame_length=sum(len(f) for f in frames),
             reassembled=True,
+            reassembly_ambiguous=ambiguous,
             packet_count=len(frames),
             warnings=warnings,
         )
@@ -1592,6 +1843,72 @@ class SL427Decoder:
                 f"剩余 {len(rest) - consumed}B 未展开")
         return items
 
+    def _parse_downlink_data_field(
+        self, afn: int, ctrl: dict, data_field: bytes,
+        warnings: list[str],
+    ) -> list[ElementValue]:
+        """解析下行帧（v3.2 F-23）：回显 AFN/功能/命令关键字段 + AUX（PW/Tp）。
+
+        规约附录 B：参数设置（10H~4FH）、控制命令（90H~96H）、配置（A0H~A2H）
+        的命令帧 AUX = PW(2B)+Tp(7B)；查询帧（50H~65H）无 AUX；链路检测（02H）无 AUX。
+        """
+        afn_label = C.AFN_MAP.get(afn, f"未知(0x{afn:02X})")
+        func_label = C.CTRL_FUNC_MAP.get(ctrl["func_code"], {}).get("name", "未知")
+        out = [ElementValue(
+            name="下行报文",
+            value=f"AFN=0x{afn:02X}({afn_label}) 功能=({func_label})",
+            unit="", raw=bytes_to_hex_compact(data_field), editable=False,
+        )]
+        d = data_field
+        aux = b""
+
+        if afn == 0x02:
+            if d:
+                hc = d[0]
+                out.append(ElementValue(
+                    name="链路检测类型", value=C.HEART_MAP.get(hc, f"未知(0x{hc:02X})"),
+                    unit="", raw=f"{hc:02X}", editable=False))
+                d = d[1:]
+            else:
+                warnings.append("AFN=02H 下行链路检测缺少数据域")
+            return out
+        elif afn in _DOWNLINK_AUX9_AFNS:
+            if len(d) >= 9:
+                d, aux = d[:-9], d[-9:]
+            else:
+                warnings.append(
+                    f"下行 AFN=0x{afn:02X} 数据域仅 {len(d)}B（缺 AUX PW2+Tp7），"
+                    "按无 AUX 解析")
+        elif 0x50 <= afn <= 0x65:
+            pass  # 查询帧无 AUX
+        else:
+            warnings.append(f"下行 AFN=0x{afn:02X} 数据域未定义解析，仅显示原始字节")
+            if d:
+                out.append(ElementValue(
+                    name="数据域", value=bytes_to_hex_compact(d), unit="",
+                    raw=bytes_to_hex_compact(d), editable=False))
+            return out
+
+        parsed, consumed = _parse_downlink_d(afn, ctrl["func_code"], d, warnings)
+        out.extend(parsed)
+        if consumed is not None and consumed < len(d):
+            warnings.append(
+                f"下行 AFN=0x{afn:02X} 数据域 {len(d)}B，已解析 {consumed}B，"
+                f"剩余 {len(d) - consumed}B 未展开")
+            out.append(ElementValue(
+                name="数据域剩余", value=bytes_to_hex_compact(d[consumed:]),
+                unit="", raw=bytes_to_hex_compact(d[consumed:]), editable=False))
+        if aux:
+            pw, tp = aux[:2], aux[2:9]
+            out.append(ElementValue(
+                name="密码PW", value=bytes_to_hex_compact(pw), unit="",
+                raw=bytes_to_hex_compact(pw), editable=False))
+            out.append(ElementValue(
+                name="时间标签Tp", value=_fmt_time_427(tp), unit="",
+                raw=bytes_to_hex_compact(tp), is_time=True, byte_len=C.TP_LEN,
+                editable=False))
+        return out
+
     def _parse_data_field_impl(
         self, afn: int, ctrl: dict, data_field: bytes,
         warnings: list[str] | None = None,
@@ -1603,13 +1920,7 @@ class SL427Decoder:
         is_downlink = not ctrl["dir"]
 
         if is_downlink:
-            afn_label = C.AFN_MAP.get(afn, f"未知(0x{afn:02X})")
-            func_label = C.CTRL_FUNC_MAP.get(ctrl["func_code"], {}).get("name", "未知")
-            elements.append(ElementValue(
-                name="下行报文", value=f"AFN=0x{afn:02X}({afn_label}) 功能=({func_label})",
-                unit="", raw=bytes_to_hex_compact(data_field), editable=False,
-            ))
-            return elements, special_info
+            return self._parse_downlink_data_field(afn, ctrl, data_field, warnings), special_info
 
         afn_hex = f"{afn:02x}".lower()
         func_code = ctrl["func_code"]

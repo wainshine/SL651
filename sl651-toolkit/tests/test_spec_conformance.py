@@ -636,6 +636,60 @@ def test_negative_zero_spec() -> None:
     print("    负零编码 OK")
 
 
+
+# ----------------------------------------------------------------------
+# v3.2 F-23：SL427 下行帧结构化回显（v1.7.0）
+# ----------------------------------------------------------------------
+
+def test_sl427_downlink_decode_spec() -> None:
+    """下行命令帧应回显 AFN/命令关键字段 + AUX(PW2+Tp7)；查询帧无 AUX（附录 B）。"""
+    enc = _enc427()
+    dec = _dec427()
+
+    def _names(msg):
+        return {e.name: e.value for e in msg.elements}
+
+    # 参数设置：时钟 / 充值量 / 水质 / 密码 / 水位限
+    vals = _names(dec.decode(enc.build_set_clock(datetime(2026, 5, 2, 10, 20, 30))))
+    assert vals.get("设置时钟", "").startswith("2026-05-02 10:20:30"), vals
+    assert "密码PW" in vals and "时间标签Tp" in vals, vals
+
+    vals = _names(dec.decode(enc.build_set_recharge(1234)))
+    assert vals.get("本次充值量") == 1234, vals
+
+    vals = _names(dec.decode(enc.build_set_water_quality(0x19, [(0, 12345), (1, 6789)])))
+    assert vals.get("水质上限:水温") == "1234.5", vals
+    assert vals.get("水质上限:pH值") == "67.89", vals
+
+    vals = _names(dec.decode(enc.build_change_password(1234)))
+    assert vals.get("新密码") == 1234, vals
+
+    vals = _names(dec.decode(enc.build_set_level_limits([(5.5, 0.1, 99.99)])))
+    assert vals.get("水位基值[0]") == "5.50", vals
+    assert vals.get("水位下限[0]") == "0.10", vals
+    assert vals.get("水位上限[0]") == "99.99", vals
+
+    # 控制/配置命令
+    vals = _names(dec.decode(enc.build_clear_history(rain=True, level=True)))
+    assert vals.get("清空历史数据") == "雨量、水位", vals
+    vals = _names(dec.decode(enc.build_start_pump(3, is_valve=True)))
+    assert vals.get("启动阀门/闸门") == "编号3", vals
+    vals = _names(dec.decode(enc.build_switch_comm("A")))
+    assert vals.get("切换通信机") == "A机", vals
+    vals = _names(dec.decode(enc.build_set_report_kinds(0x0005, [5, 10])))
+    assert vals.get("数据自报种类") == "雨量、流量(水量)", vals
+    assert vals.get("自报间隔[0]") == 5 and vals.get("自报间隔[1]") == 10, vals
+    vals = _names(dec.decode(enc.build_set_channel(0x02, bytes.fromhex("01020304050607"))))
+    assert vals.get("主信道") == "IPV4 01020304050607", vals
+
+    # 查询帧无 AUX：只应出现「下行报文」摘要（+ 参数）
+    r = dec.decode(enc.build_query_clock())
+    assert [e.name for e in r.elements] == ["下行报文"], r.elements
+    vals = _names(dec.decode(enc.build_query_image(3)))
+    assert vals.get("图片编号") == 3, vals
+    print("    下行帧结构化回显 OK（参数/控制/查询 + AUX）")
+
+
 def main() -> int:
     tests = [
         ("SL427 类型表", test_sl427_type_table_spec),
@@ -661,6 +715,7 @@ def main() -> int:
         ("SL651 站点地址校验", test_sl651_encoder_station_addr_spec),
         ("BCD 工具边界", test_bcd_bounds_spec),
         ("负零编码", test_negative_zero_spec),
+        ("SL427 下行帧解码", test_sl427_downlink_decode_spec),
     ]
     for name, fn in tests:
         print(f">>> {name}")
