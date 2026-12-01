@@ -8,3 +8,20 @@ dist/
 build/
 .venv/
 venv/
+
+# 凭据/密钥/隐私（GOV-L0-1；示例文件用 .example 后缀才允许入库）
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*credentials*.json
+*credential*.json
+*secrets*.json
+*secret*.json
+*token*.json
+id_rsa*
+id_ed25519*
