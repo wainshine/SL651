@@ -215,10 +215,12 @@ def test_legacy_ascii_feed_and_garbage_resync() -> None:
     dec = SL651Decoder()
     out = dec.feed(legacy)
     assert len(out) == 1 and out[0].crc_ok, "旧方言 ASCII 应可流式解析"
-    # 已知缺陷 F-02（v3.2/audit v3.3）：旧双 SOH 方言正文被当 ASCII 解析，elements 为空。
-    # 本断言锁定现状；修复旧方言正文解析后必须同步更新此断言（数值级）。
-    assert out[0].elements == [], \
-        f"旧方言正文解析行为已变化（F-02 修复？），请更新数值级断言: {out[0].elements}"
+    # 已知缺陷 F-02（v3.2/audit v3.3）：旧双 SOH 方言正文被当 ASCII 解析，
+    # 结果为空或垃圾要素（依赖帧内随机流水号字节），**绝不会**解出正确的 39H 水位。
+    # 本断言锁定“数据丢失”现状；修复旧方言正文解析后必须改为数值级断言。
+    assert out[0].crc_ok
+    assert not any(e.code == "39" for e in out[0].elements), \
+        f"旧方言正文解析行为已变化（F-02 修复？），请改为数值级断言: {out[0].elements}"
 
     orig = _orig_frame()
     dec2 = SL651Decoder()
