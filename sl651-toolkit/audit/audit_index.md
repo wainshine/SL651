@@ -7,6 +7,7 @@
 | `audit_review_v3.0.md` | 对 v3.0 的对抗复核 | 7 项缺陷全部实锤；指出 v3.0 三处报告瑕疵 |
 | `audit_report_v3.1.md` | v1.5.0 修复闭环 + 新常量表程序化对照 | v3.0 全部闭环；新增 1 Low（D.1 0x0D 应为 8B）+ 5 Info |
 | `self_audit_v1.5.1.md` | v1.5.1 修复方自审计 | 未发现新 Medium/High；自审计修 4 处边界/告警 + 2 处文档 |
+| `audit_report_v3.2.md` | 全量工程/架构/运行时/测试假绿审计（Workman 接入批次 Gen3） | **未修复**：1 Critical + 7 High（P0）、8 P1 High；报告已入库，P0/P1 承接于仓库根 `HANDOVER.md` 的 `known_gaps`，发版前必须闭环 |
 
 > 范围说明：v2.9 只覆盖 v1.4.3 改动，不代表规约符合性；v3.0 是规约符合性全量审计；`audit_review_v3.0.md` 是 v3.0 的独立复核。
 >

@@ -4,6 +4,7 @@
 > 接棒时间：2026-07-01  
 > 基线版本：v1.3.2  
 > 接手前必读：`docs/project.md` + `docs/handoff_main.md` + 本文档
+> 📦 已收编：现行交接见仓库根 [HANDOVER.md](../../HANDOVER.md)；本文为历史审计交接快照，正文不再更新。
 
 ---
 

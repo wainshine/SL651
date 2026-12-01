@@ -1,8 +1,9 @@
 # SL651-Toolkit 交接文档
 
 > 最后更新：2026-11-05
-> 版本：v1.5.1
+> 版本：见仓库根 [VERSION](../../VERSION)（唯一源；本文为历史交接快照）
 > 接手前必读：`docs/project.md` + 项目 `README.md` + 本文档
+> 📦 已收编：现行交接见仓库根 [HANDOVER.md](../../HANDOVER.md)；本文正文不再更新。
 
 ---
 
