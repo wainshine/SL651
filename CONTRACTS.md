@@ -23,7 +23,7 @@
 |---|---|---|---|---|---|
 | Python 下游（网关/测试脚本） | 编解码 API | `import sl651`、`import sl427` | Python 3.10+；`SL651Decoder`/`SL651Encoder`/`SL427Decoder`/`SL427Encoder`、`DecodedMessage`/`ElementValue`、`to_dict()`、`ProtocolError/EncodeError/DecodeError` | 见第 5 节 | CHANGELOG |
 | 运维/测试人员 | 解码 CLI | `python3 tools/decode_cli.py {sl651\|sl427} --hex/--file [-o json]` | 文本 / JSON | 见第 5 节 | CHANGELOG |
-| 联调/演示人员 | 设备模拟器 | `python3 tools/simulate_cli.py ...`（MQTT/TCP） | 真实 SL651/SL427 帧流 | 见第 5 节 | CHANGELOG |
+| 联调/演示人员 | 设备模拟器 | `python3 tools/simulate_cli.py ...`（MQTT/TCP） | 真实 SL651 帧流（SL427 适配器未实现，见第 8 节） | 见第 5 节 | CHANGELOG |
 | 浏览器用户 | Web 解码界面 | `python3 web/app.py` → `GET /`、`POST /api/decode` | HTML + JSON | 见第 5 节 | CHANGELOG |
 
 **产物清单**（可被下游消费的稳定产物）：
@@ -50,7 +50,7 @@
 | INV-5 | 要素表：表 C.1 HEX 132 键、ASCII 130 字面键、表 G.1 独立；新增要素只增不改名 | 要素名/单位/量程错 | `tests/test_constants_spec.py` |
 | INV-6 | 45H 状态位低 12 位有效（表58），兼容 2B/4B 数据宽度；4B 保留位非零写 `warnings` | 误读状态/告警 | `tests/test_sl651.py::test_sl651_status_fill`、`test_protocol_contracts.py::test_45h_reserved_bits` |
 | INV-7 | 异常契约：编码非法输入统一抛 `EncodeError`；解码畸形帧统一抛 `DecodeError`；SL651/SL427 共享同一组异常类 | 调用方 `except` 失效 | `tests/test_protocol_contracts.py::test_exception_identity`、`test_encoder_invalid_inputs` |
-| INV-8 | 默认脱敏：CLI/Web 默认遮蔽中心站/遥测站地址与密码，原始报文默认不完整回显（`--show-raw` 才显示） | 隐私泄漏 | `tests/test_sl651.py::test_cli_json_masking`、`test_web_api` |
+| INV-8 | 默认脱敏：CLI/Web 默认遮蔽中心站/遥测站地址与密码，并对 `elements` 中密码类（旧/新密码、设置响应）与地址/信道类（站点地址、转发站地址、主备信道）载荷脱敏；原始报文默认不完整回显（`--show-raw` 才显示）。统一实现：`sl651/redact.py` | 隐私泄漏 | `tests/test_sl651.py::test_cli_json_masking`、`test_web_api`；`tests/test_protocol_contracts.py::test_redact_shared_module` |
 | INV-9 | 提交门槛：`bash scripts/check.sh` exit 0（12 套件全绿）；CI 同一条命令 | 回归流入主干 | `.github/workflows/ci.yml`、`scripts/check.sh` |
 
 ## 4. 格式版本
@@ -121,26 +121,27 @@ print(r.to_dict()["elements"])
 
 > 样例必须与实际产物一致；样例过期即契约缺陷（由 `check_drift.py` 与审计发现）。修改样例 = 修改契约，须走第 5 节流程。
 
-## 8. 已知限制（与 Gen3 自审计 v3.2 一致；不复制 project.md 的历史能力矩阵）
+## 8. 已知限制（截至 2026-12-02 / v1.6.0；与 Gen3 v3.2 + 三代报告复核结论一致）
 
-> 来源：`sl651-toolkit/audit/audit_report_v3.2.md`（自审计、非独立、未复验）。以下问题**未修复**，不得对外宣称已支持。
+> 来源：`sl651-toolkit/audit/audit_report_v3.2.md`（Gen3 自审计）+ `sl651-toolkit/audit/audit_review_v3.3.md`（三代报告复核）。v1.6.0 已修复其中 15 项（见 §9），以下为**仍未闭环**项，不得对外宣称已支持。
 
 | 限制 | 影响 | 依据 |
 |---|---|---|
-| SL427 下行帧仅解析为「下行报文」摘要，未回显命令数据域 | 中心站侧无法做命令级审计；“上行/下行全功能编解码”表述不成立 | v3.2 F-23 / D-2 |
-| SL427 `FFxx` 用户自定义 AFN 的第二个字节被子功能解析遗漏，被当作数据域 | 自定义帧整体错位/错值 | v3.2 F-10 |
-| SL651 `0x31` 均匀报在部分取值（如电压 2B、负数）下丢组/错位 | 等间隔时段数据不完整且 CRC 仍通过 | v3.2 F-01 |
-| `0xAA`/`0xFF` 缺测填充判定套用到 BIN 位图/计数字段 | 合法值（如 170s 码长、20 参数水质位图）被吞为 `-` | v3.2 F-12 |
-| SL427 DIV 分帧重组在丢包/网络交错时可能拼出 `crc_ok=True` 的错误报文 | 静默产出错误水文数据 | v3.2 F-13 |
-| `mqttx` 连接失败仍返回 rc=0，模拟器仍打印“已发送” | MQTT 模式发送成功语义不可信 | v3.2 F-25 |
-| 模拟器雨量按调用次数而非分钟推进、引擎 `start()` 不可停、发送器致命错误站点永久死亡 | 模拟数据物理意义/生命周期不可信 | v3.2 F-26/F-27/F-28 |
-| CLI/Web 不调用 `feed()`，SYN/DIV 多包无法在界面/批量模式重组（仅库 API 支持） | 真实抓包多包帧需写脚本处理 | v3.2 F-41 |
-| `decode()` 对尾随字节宽容，`frame_length` 记为输入总长（历史兼容策略） | 无法区分“帧长”与“输入长度” | v3.2 A-3/F-09 |
-| `to_dict()` 键集合两协议不同、`direction` 类型一方为 int 一方为 str；无 `spec_edition`/`schema_version` 字段 | 跨协议消费需适配层 | v3.2 A-1/A-9 |
-| 包内 `sl651.__version__` 与仓根 `VERSION` 手工同步（本次 W1 未改代码，Web 界面展示取包内版本） | 版本升位需同批改两处（由 CONTRACTS/HANDOVER 约束） | A-9 |
+| SL427 下行帧仅解析为「下行报文」摘要，未回显命令数据域 | 中心站侧无法做命令级审计；“上行/下行全功能编解码”表述不成立 | v3.2 F-23 / D-2（未修） |
+| SL427 DIV 分帧重组在丢包/网络交错时可能拼出 `crc_ok=True` 的错误报文 | 静默产出错误水文数据 | v3.2 F-13（未修，排期加歧义标记） |
+| SL651 `decode()` 对尾随字节宽容，`frame_length` 记为输入总长（历史兼容策略） | 无法区分“帧长”与“输入长度” | v3.2 A-3/F-09（未修） |
+| `to_dict()` 键集合两协议不同、`direction` 类型一方为 int 一方为 str；无 `spec_edition`/`schema_version` 字段 | 跨协议消费需适配层 | v3.2 A-1/A-9（架构项，未修） |
+| CLI/Web 不调用 `feed()`，SYN/DIV 多包无法在界面/批量模式重组（仅库 API 支持） | 真实抓包多包帧需写脚本处理 | v3.2 F-41（未修） |
+| 模拟器仅支持 SL651 帧流（`SimulatorEngine` 硬编码 `SL651Encoder`），无 SL427 适配器 | 不能模拟 SL427 设备 | 三代报告 A-07（契约已按实际收窄，能力未实现） |
+| 模拟器加报单点/水位加报双重边沿、发送器无失败计数/退避、YAML schema/编码（F-31/F-32/F-34/F-35/F-36） | 联调告警与失败可观测性不足 | v3.2（未修，排期） |
+| Web 无 `MAX_CONTENT_LENGTH`/输入上限、异常外发原始信息（F-40/S-6） | 大报文可致内存/CPU 压力 | v3.2（未修，排期） |
+| 旧双 `01 01` 方言正文被当 ASCII 解析（elements 为空） | 现场旧厂商帧“成功解码”为空要素 | v3.2 F-02（未修；测试已锁定现状并注明） |
+| 均匀报仅支持“单一重复要素”结构；多要素重复组与 40H/42H A 开头 HEX 参数、`f_len==0` 静默截断仍待处理 | 特定非标帧解析不完整 | v3.2 F-03/F-05 家族（未修） |
+| 包内 `sl651.__version__` 与仓根 `VERSION` 手工同步（v1.6.0 已同批改为 1.6.0）；Web 界面展示取包内版本 | 版本升位需同批改两处 | A-9（流程约束） |
 
 ## 9. 变更记录
 
 | 版本 | 日期 | 变更 | 类型 | 工单/规则 | 消费方签收 |
 |---|---|---|---|---|---|
 | 初版 | `2026-12-01` | 首版契约（W1 规范化整改建包） | 兼容（新增） | W1 接入批次 / P2-D6-01 | 待签收 |
+| 1.6.0 | `2026-12-02` | 契约收窄与补齐：INV-8 增加 elements 脱敏（实现 `sl651/redact.py`）；模拟器输出澄清为仅 SL651 帧流；已知限制按已修/未修重排；编码器校验增强（站址/水质 bit/interval） | 兼容（新增脱敏与更严格校验；合法输入行为不变） | 三代报告复核 / audit_review_v3.3 | 待签收 |

@@ -268,6 +268,12 @@ python tests/test_round1_blindspots.py  # 10 项盲区测试
 
 ## 五、版本历史
 
+- **v1.6.0**：三代代码审计复核后 Batch 1 修复（详见 `audit/audit_review_v3.3.md`、`docs/fix_report_v1.6.0.md`）
+  - SL427：设置时钟 10~12 月 BCD 月号、AFN=51H 星期月解析、切换记录月号、有符号 BCD 非法符号位、水质参数按位升序/去重、FFxx 子功能字节、54H 表23、BIN 字段不按缺测填充；
+  - SL651：0x31 均匀报重复组/负数/余数告警、45H 填充告警矛盾、站点地址严格校验、BCE 边界与负零；
+  - 应用层：CLI/Web 统一脱敏（`sl651/redact.py`）、mqttx 成功语义、引擎生命周期（可停/拒二次 start/致命错误上报）、RainGenerator 幽灵降雨与分钟步长、interval 有限正数校验、decode_cli 退出码/单位/错误通道；
+  - 测试：修复 6 处假绿测试并新增数值级回归；`pytest -q tests` 185 → 202 passed。
+
 - **v1.5.1**：v3.1 审计修复（patch）
   - 41H `0x0D` 采集要素位图定义符 `0x20`→`0x40`（表D.2 为 A1~A8 共 8 字节）；
   - 下行 41H/43H 参数显示语义名称；49H 密码定义符校验；FD FD 兼容口径 warning；死分支清理；

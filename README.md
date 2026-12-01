@@ -2,7 +2,7 @@
 
 > **一句话定位**：《水文监测数据通信规约 SL651-2014》与《水资源监测数据传输规约 SL/T 427-2021》的 Python 编解码工具包，附设备模拟器、解码 CLI 与 Web 解码界面。
 >
-> **状态行**：版本：见 [`VERSION`](./VERSION)（唯一源）｜阶段：维护中（Gen3 自审计 P0 未闭环，暂缓发版）｜最后更新：`2026-12-01`｜维护者：主会话
+> **状态行**：版本：见 [`VERSION`](./VERSION)（唯一源，当前 1.6.0）｜阶段：维护中（v1.6.0 修复批次；剩余 Gen3 P1/P2 未闭环，发版由业主签字）｜最后更新：`2026-12-02`｜维护者：主会话
 >
 > **怎么跑**：`bash scripts/check.sh` 一键跑全部 12 个测试套件（约 1~2 分钟，末行应为 `12/12 个套件全部通过`）。
 
@@ -128,7 +128,7 @@ SL651/
 |---|---|---|---|
 | 本地门禁（**改完必跑**，= CI 命令） | `bash scripts/check.sh` | 退出码 0，末行 `12/12 个套件全部通过` | 1~2 分钟 |
 | 单独主套件 | `cd sl651-toolkit && python3 tests/test_sl651.py` | 61 项全过 | 约 30 秒 |
-| pytest 全量（可选） | `cd sl651-toolkit && python3 -m pytest -q tests` | 全部通过 | 约 5 秒 |
+| pytest 全量（可选） | `cd sl651-toolkit && python3 -m pytest -q tests` | 202 passed | 约 5 秒 |
 | 真实语料解码 | `cd sl651-toolkit && python3 tools/decode_cli.py sl651 --file examples/fujian_messages.txt` | 23 条 CRC 通过、无异常 | 约 5 秒 |
 | Web 界面 | `cd sl651-toolkit && python3 web/app.py` | 浏览器打开 `http://127.0.0.1:5050` 可解码 | — |
 
@@ -148,15 +148,15 @@ bash scripts/check.sh
 
 | 限制 | 影响 | 规避方式/计划 |
 |---|---|---|
-| **Gen3 自审计 P0×8 / P1×8 未修复**（`sl651-toolkit/audit/audit_report_v3.2.md`） | 数据正确性与模拟器可信度存在已知缺陷；**阻断发版/交付** | 逐条见 [HANDOVER.md](./HANDOVER.md) `known_gaps`；修复由独立代码会话排期，修前不得对外宣称已修复 |
-| SL427 下行帧只解析「下行报文」摘要；FFxx 子功能未消费；54H 位图/填充判定、DIV 重组仍有已知缺陷 | 下行命令审计、自定义帧与部分查询响应不可信 | 见 [CONTRACTS.md](./CONTRACTS.md) §8；v3.2 F-10/F-11/F-12/F-13/F-23 |
-| `mqttx` 连接失败仍返回 rc=0，模拟器打印「已发送」 | MQTT 模式发送成功语义不可信，联调可能全量丢数 | v3.2 F-25；修复前用 TCP 模式或抓包确认 |
-| 0x31 均匀报多组数据在部分取值下丢组/错位 | 等间隔时段数据可能不完整（CRC 仍通过） | v3.2 F-01；待修 |
-| CLI/Web 不支持 `feed()` 多包重组（仅库 API 支持） | 真实抓包中的 SYN/DIV 多包帧需写脚本处理 | v3.2 F-41；CLI/Web 增强已排期 |
+| **Gen3 自审计剩余未修项**：SL427 DIV 重组歧义（F-13）、下行帧仅摘要（F-23）、加报单点/发送器统计（F-31/F-32/F-34/F-35）、YAML schema（F-36）、Web 输入上限（F-40）、CLI/Web 多包（F-41）、旧方言正文（F-02）等 | 已知缺陷仍在；**阻断发版/交付** | 逐条见 [HANDOVER.md](./HANDOVER.md) `known_gaps`；v1.6.0 已修复 P0 中的 12 项（见 [fix_report_v1.6.0](./sl651-toolkit/docs/fix_report_v1.6.0.md)） |
+| SL427 下行帧只解析「下行报文」摘要（命令数据域未回显） | 下行命令无法审计 | v3.2 F-23；排期 Batch 2 |
+| SL427 DIV 分帧重组在丢包/交错时可能拼出 `crc_ok=True` 的错误报文 | 静默错误水文数据 | v3.2 F-13；排期 Batch 2（歧义标记/严格模式） |
 | `decode()` 对尾随字节宽容且 `frame_length` 记输入总长 | 无法区分帧长与输入长度 | v3.2 A-3/F-09；历史兼容策略 |
+| CLI/Web 不支持 `feed()` 多包重组（仅库 API 支持） | 真实抓包多包帧需写脚本处理 | v3.2 F-41；排期 |
+| 模拟器仅支持 SL651 帧流（无 SL427 适配器）；加报/发送器统计仍不完善 | 不能模拟 SL427 设备，失败可观测性不足 | [CONTRACTS](./CONTRACTS.md) §8；排期 |
 | 规约 PDF 目录（本地可选目录 `行业规范/`，不入库） | fresh clone 无 PDF，无法查阅原文 | 属于预期：PDF 体积大且不入库；需要时向业主索取或从标准渠道获取 |
 | 历史提交中含 1 个手机号形态字符串（已推送） | 隐私合规风险（P0-D7-01 残余） | 工作区已占位化；历史清理需业主批准后做 `git filter-repo`，未执行 |
-| `LICENSE` 版权行仍为 Apache 模板占位（未写版权人/年份） | 再分发归属不清 | v3.2 D-4；补版权行需业主确认署名，未在 W1 修改 |
+| `LICENSE` 版权行仍为 Apache 模板占位（未写版权人/年份） | 再分发归属不清 | v3.2 D-4；补版权行需业主确认署名，未修改 |
 | 本机 Python 3.14.2 vs CI 3.10~3.12 | 本机通过不代表 CI 通过（反向亦然） | 以 CI 矩阵为准；CI 加 3.13/3.14 与 lint/type/coverage 已排期（v3.2 T-03） |
 
 > 只写**当前真实存在**的限制，修掉后删除。未来功能见 `sl651-toolkit/docs/project.md` 的 Roadmap。

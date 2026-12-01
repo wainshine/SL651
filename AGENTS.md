@@ -40,13 +40,13 @@
 3. **不伪造证据**：写“已验证”必须附可复现命令与真实输出；没跑就写“未验证”。
 4. **只读外部资源**：`../yiAgent`（治理仓）与 `行业规范/`（本地 PDF 目录，不入库）只读。
 5. **破坏性操作先问人**：删数据、`git push --force`、重写历史、批量覆盖、覆盖他人未提交改动。
-6. **发版只由业主签字**：本仓 Gen3 自审计 P0 未闭环，**禁止发版/打 tag**（见 HANDOVER `known_gaps`）。
+6. **发版只由业主签字**：本仓 Gen3 仍有未闭环 P1/P2（见 HANDOVER `known_gaps`），**禁止自行发版/打 tag**。
 7. **单一事实源**：版本只在仓根 `VERSION`；协议规格只在 `sl651-toolkit/docs/project.md`；对外契约只在 `CONTRACTS.md`；同一事实其他位置只写指针。
 8. **不写会过期的数字**：测试/文件计数用命令得到（`bash scripts/check.sh` 末行即套件计数），必须写时带日期与来源。
 9. **不扩大写范围**：只改任务声明范围内的文件；跨范围先报告。
 10. **文档与产物不一致即缺陷**：发现漂移立即记录并修，不得以“文档过时正常”放过。
 
-**W1 整改批次补充**：本仓当前处于 Workman 6 仓接入批次 W1 规范化整改期——只做文档/配置/门禁；Gen3 代码审计（`sl651-toolkit/audit/audit_report_v3.2.md`）的 P0/P1 **只承接不修改**，逐条见 [HANDOVER](./HANDOVER.md) `known_gaps`。
+**v1.6.0 修复批次说明**：Gen3 自审计（`sl651-toolkit/audit/audit_report_v3.2.md`）与三代代码审计复核（`sl651-toolkit/audit/audit_review_v3.3.md`）中已复核实锤的 P0 项已在 v1.6.0 修复（见 `sl651-toolkit/docs/fix_report_v1.6.0.md`）；未修项逐条见 [HANDOVER](./HANDOVER.md) `known_gaps`，不得宣称已支持。
 
 ## 4. 自主推进规则（解决“做完一步就等催”）
 

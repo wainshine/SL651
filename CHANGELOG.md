@@ -13,8 +13,16 @@
 
 ## [未发布]
 
+- （下一轮变更先记这里；v1.6.0 内容见下）
+
+## [1.6.0] - 2026-12-02
+
+> 本轮为三代代码审计复核后的 Batch 1 修复（`sl651-toolkit/audit/audit_review_v3.3.md`、
+> `sl651-toolkit/docs/fix_report_v1.6.0.md`）。测试由 185 → 202 项（pytest），门禁 12/12。
+
 ### 新增
 
+- 新增统一脱敏模块 `sl651/redact.py`（CLI/Web 共用：站址/密码 + elements 密码/地址类要素）（三代报告复核 A-03；影响：CLI/Web JSON/文本输出；验证：`test_protocol_contracts.py::test_redact_shared_module`、`test_web_api`）
 - 新增仓根 B 档文档包 `AGENTS.md`/`HANDOVER.md`/`CHANGELOG.md`/`CONTRACTS.md`/`docs/README.md`（P2-D1-01/02/03/04/06；影响：接手入口与治理检查；验证：`python3 scripts/audit_projects.py --projects SL651 --no-write --skip-size --fail-on none`）
 - 新增仓根 `VERSION`（`1.5.1`）作为版本唯一源（P2-D8-01；影响：版本声明/发版；验证：`check_drift.py --projects SL651` 0 版本漂移）
 - 新增本地门禁 `scripts/check.sh`，复用 CI 同一条命令运行全部 12 个测试套件（P2-D5-01/TST-14；影响：提交前自检；验证：`bash scripts/check.sh` → exit 0）
@@ -23,6 +31,8 @@
 
 ### 变更
 
+- 契约收窄与补齐：`CONTRACTS.md` 明确模拟器当前仅 SL651 帧流、INV-8 覆盖 elements 敏感要素、已知限制按已修/未修重排（三代报告复核 A-03/A-07；验证：`check_drift.py --projects SL651` 0 漂移）
+- 版本号升至 1.6.0（`VERSION` 与 `sl651/__init__.py` 同批更新；未打 tag/未发版，发版仍由业主签字）
 - 根 `README.md` 按九段式重写：套件计数 10→12、测试入口统一 `run_all.py`、状态行版本改为指向 `VERSION`、移除根级目录树中的 `行业规范/`（P2-D1-05/P2-D8-01；影响：新接手入口；验证：`check_drift.py --projects SL651` 0 漂移）
 - 文档版本声明指针化：`sl651-toolkit/README.md` 标题、`sl651-toolkit/docs/project.md` 头部、`sl651-toolkit/docs/handoff_main.md` 头部的版本号改为指向仓根 `VERSION`（P2-D8-01；验证：`check_drift.py` 0 版本漂移）
 - `sl651-toolkit/docs/handoff_main.md`/`handoff_test.md`/`handoff_audit.md` 顶部各加一行“已收编，现行交接见根 `HANDOVER.md`”指针，正文不删不改（P2-D1-02/DOC-19；验证：人工核对 + `check_links.py --root .` 无断链）
@@ -31,6 +41,23 @@
 
 ### 修复
 
+- 修复 SL427 设置时钟 10~12 月编出非法 BCD 月号（表12 D7~D5 星期 + D4~D0 月 BCD）（audit v3.3；验证：`test_spec_conformance.py::test_sl427_clock_week_month_spec`）
+- 修复 SL427 `AFN=51H` 响应未剥离星期高位导致合规时钟显示“无效时间”，并统一时钟/切换记录日历校验（audit v3.3；验证：同上 + `test_sl427_switch_record_month_spec`）
+- 修复 SL427 水质参数编码未按位号升序/未拒绝重复 bit 导致解码张冠李戴（v3.2 F-14；验证：`test_sl427_water_quality_order_spec`）
+- 修复 SL427 `_parse_signed_bcd` 把非法符号半字节 1H~EH 静默清零为 0（audit v3.3；验证：`test_sl427_signed_bcd_sign_spec`）
+- 修复 SL427 `AFN=54H` 误用控制功能码表，改按表23 `RT_KINDS_QUERY` 并与 A0H 一致（v3.2 F-11；验证：`test_sl427_bin_fields_not_fill_spec`、`test_sl427_query_afn.py`）
+- 修复 SL427 `AFN=FFxx` 未消费第 2 字节子功能码导致水位等数据整体错位（v3.2 F-10；验证：`test_sl427_ff_sub_afn_spec`）
+- 修复 SL427 `_is_fill` 误套用到 BIN 位图/计数/码长（60H 170s/255s、5DH 计数、53/54/A0/A1 位图）吞掉合法值（v3.2 F-12；验证：`test_sl427_bin_fields_not_fill_spec`）
+- 修复 SL651 `0x31` 均匀报用“首字节像引导符”启发式导致第 2 组起丢组/错位、负数失效、无告警（v3.2 F-01；验证：`test_sl651_uniform_groups_spec`）
+- 修复 SL651 45H 缺测填充时仍告警“保留位非零”的自相矛盾（audit v3.3；验证：`test_sl651_45h_fill_no_reserved_warning_spec`）
+- 修复 `SL651Encoder` 站点地址仅校验长度、接受空格生成 4B 畸形帧头（audit v3.3；验证：`test_sl651_encoder_station_addr_spec`）
+- 修复 BCD 工具边界：`bcd_to_int` 接受 >1 字节入参静默截断、`int_to_bcd_bytes` 0 字节返回空、微负数编出负零（audit v3.3；验证：`test_bcd_bounds_spec`、`test_negative_zero_spec`）
+- 修复 `mqttx` 连接失败仍返回 rc=0 导致模拟器“假成功”（v3.2 F-25；验证：`test_protocol_contracts.py::test_mqttx_false_success`）
+- 修复模拟器引擎 `start()` 不可编程停止、重复 start 双发、站点致命错误不上报（v3.2 F-27/F-28；验证：`test_simulator_integration.py::test_engine_lifecycle`）
+- 修复 `RainGenerator` 干期幽灵降雨（降雨结束后强度不归零、晴天持续凭空累计）与 300s 间隔按 1 分钟累计的 5 倍偏差（v3.2 F-26；验证：`test_rain_ghost_and_time_step`）
+- 修复 `simulate_cli`/引擎对 NaN interval 放行导致子线程 100% CPU 忙循环；`interval` 现拒绝 NaN/inf/≤0（audit v3.3；验证：`test_interval_validation`）
+- 修复 `decode_cli`：SL651 文本模式单位重复打印、CRC 失败仍退出 0、错误信息写 stdout（audit v3.3；验证：`test_protocol_contracts.py::test_cli_crc_exit_code`）
+- 修复测试假绿：54H 固化错表、充值量零数值断言、有符号水位只断言长度、旧方言只看 CRC、`test_round1_blindspots` 的 FAILURES 在 pytest 下不抛错（v3.2 T-01；验证：`python3 -m pytest -q tests` → 202 passed）
 - 根 `README.md` 文档漂移：套件计数（10→12）、测试入口（`tests/test_sl651.py`→`tests/run_all.py`）、本地目录 `行业规范/` 标注为“不入库的本地可选目录”（P2-D1-05；验证：`check_drift.py --projects SL651` 0 漂移）
 - 历史审计/验收记录与测试夹具中的 11 位手机号改为占位号 `13800138000`（仅号码→占位最小替换，不改结论/编号/日期；P0-D7-01；验证：`check_secrets.py --path . --fail-on high` SEC-07=0）
 
@@ -44,6 +71,7 @@
 
 ### 安全
 
+- CLI/Web 统一脱敏：站址/密码 + `elements` 中旧/新密码、密码设置响应、站点/转发站地址、主备信道等敏感载荷默认遮蔽（v3.2 S-1/S-2、CONTRACTS INV-8；验证：`test_web_api`、`test_cli_json_masking`、`test_redact_shared_module`）
 - 隐私整改：5 个跟踪文件中 7 处 11 位手机号替换为占位示例号并在同行标注“占位示例号”，工作区 SEC-07 命中清零（P0-D7-01；验证：`python3 ../yiAgent/scripts/check_secrets.py --path . --fail-on high` → SEC-07 计数 0；`--history` 仍有历史命中，历史清理待业主批准，未做 rewrite）
 - Gen3 自审计 P0×8/P1×8 已承接进 `HANDOVER.md` `known_gaps`，明确“未闭环、阻断发版”，不冒充已修复（P1-D10-01；验证：`grep -c "known_gaps" HANDOVER.md`）
 
