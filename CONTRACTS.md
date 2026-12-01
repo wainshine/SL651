@@ -52,6 +52,7 @@
 | INV-7 | 异常契约：编码非法输入统一抛 `EncodeError`；解码畸形帧统一抛 `DecodeError`；SL651/SL427 共享同一组异常类 | 调用方 `except` 失效 | `tests/test_protocol_contracts.py::test_exception_identity`、`test_encoder_invalid_inputs` |
 | INV-8 | 默认脱敏：CLI/Web 默认遮蔽中心站/遥测站地址与密码，并对 `elements` 中密码类（旧/新密码、设置响应）与地址/信道类（站点地址、转发站地址、主备信道）载荷脱敏；原始报文默认不完整回显（`--show-raw` 才显示）。统一实现：`sl651/redact.py` | 隐私泄漏 | `tests/test_sl651.py::test_cli_json_masking`、`test_web_api`；`tests/test_protocol_contracts.py::test_redact_shared_module` |
 | INV-9 | 提交门槛：`bash scripts/check.sh` exit 0（12 套件全绿）；CI 同一条命令 | 回归流入主干 | `.github/workflows/ci.yml`、`scripts/check.sh` |
+| INV-10 | SL427 分帧重组消息：`reassembled=True`、`crc_scope="fragment"`，`crc_ok` 仅表示各分片逐片 CRC 通过（非整帧 CRC）；重组歧义（分片到达间隔/组内跨度超阈值）时 `reassembly_ambiguous=True` 且 `crc_ok=False`；`data_len` 为重组数据长度；严格模式下歧义组直接丢弃并记 `errors` | 下游把逐片 CRC 当整帧 CRC / 把歧义数据入库 | `tests/test_sl427_multiframe.py::test_reassembly_ambiguity_marked`、`test_strict_reassembly_drops_ambiguous` |
 
 ## 4. 格式版本
 
@@ -121,14 +122,14 @@ print(r.to_dict()["elements"])
 
 > 样例必须与实际产物一致；样例过期即契约缺陷（由 `check_drift.py` 与审计发现）。修改样例 = 修改契约，须走第 5 节流程。
 
-## 8. 已知限制（截至 2026-12-02 / v1.6.0；与 Gen3 v3.2 + 三代报告复核结论一致）
+## 8. 已知限制（截至 2026-12-02 / v1.7.0；与 Gen3 v3.2 + 三代报告复核结论一致）
 
-> 来源：`sl651-toolkit/audit/audit_report_v3.2.md`（Gen3 自审计）+ `sl651-toolkit/audit/audit_review_v3.3.md`（三代报告复核）。v1.6.0 已修复其中 15 项（见 §9），以下为**仍未闭环**项，不得对外宣称已支持。
+> 来源：`sl651-toolkit/audit/audit_report_v3.2.md`（Gen3 自审计）+ `sl651-toolkit/audit/audit_review_v3.3.md`（三代报告复核）。v1.6.0/v1.7.0 已修复其中 19 项（见 §9），以下为**仍未闭环**项，不得对外宣称已支持。
 
 | 限制 | 影响 | 依据 |
 |---|---|---|
-| SL427 下行帧仅解析为「下行报文」摘要，未回显命令数据域 | 中心站侧无法做命令级审计；“上行/下行全功能编解码”表述不成立 | v3.2 F-23 / D-2（未修） |
-| SL427 DIV 分帧重组在丢包/网络交错时可能拼出 `crc_ok=True` 的错误报文 | 静默产出错误水文数据 | v3.2 F-13（未修，排期加歧义标记） |
+| SL427 下行帧结构化回显覆盖参数设置（10H~31H）、控制（90H~96H）、配置（A0H~A2H）、查询（50H~65H）与链路检测（02H）；40H~4FH 等规约未在本工具实现解析的 AFN 仍按原始字节 + warning 展示 | 少数非标准/未实现下行命令仍无法字段级审计 | v3.2 F-23 已闭环主体，剩余为能力边界 |
+| SL427 分帧重组歧义检测基于分片到达间隔/组内跨度阈值（默认 2s/30s）；协议无报文标识，阈值内的跨报文交错仍无法 100% 判定 | 极端丢包/重放场景仍可能混组 | v3.2 F-13 已加歧义标记与严格模式，残余为协议层限制（可用 `strict_reassembly=True`） |
 | SL651 `decode()` 对尾随字节宽容，`frame_length` 记为输入总长（历史兼容策略） | 无法区分“帧长”与“输入长度” | v3.2 A-3/F-09（未修） |
 | `to_dict()` 键集合两协议不同、`direction` 类型一方为 int 一方为 str；无 `spec_edition`/`schema_version` 字段 | 跨协议消费需适配层 | v3.2 A-1/A-9（架构项，未修） |
 | CLI/Web 不调用 `feed()`，SYN/DIV 多包无法在界面/批量模式重组（仅库 API 支持） | 真实抓包多包帧需写脚本处理 | v3.2 F-41（未修） |
@@ -145,3 +146,4 @@ print(r.to_dict()["elements"])
 |---|---|---|---|---|---|
 | 初版 | `2026-12-01` | 首版契约（W1 规范化整改建包） | 兼容（新增） | W1 接入批次 / P2-D6-01 | 待签收 |
 | 1.6.0 | `2026-12-02` | 契约收窄与补齐：INV-8 增加 elements 脱敏（实现 `sl651/redact.py`）；模拟器输出澄清为仅 SL651 帧流；已知限制按已修/未修重排；编码器校验增强（站址/水质 bit/interval） | 兼容（新增脱敏与更严格校验；合法输入行为不变） | 三代报告复核 / audit_review_v3.3 | 待签收 |
+| 1.7.0 | `2026-12-02` | 重组歧义与 CRC 语义（INV-10、`reassembly_ambiguous`/`crc_scope`、strict 模式）；SL427 下行帧结构化回显（F-23）；CLI/Web 重组展示 | 兼容（新增字段/能力；歧义组 `crc_ok` 由 True 改 False 属安全修正） | v3.2 F-13/F-21/F-23 | 待签收 |

@@ -13,7 +13,35 @@
 
 ## [未发布]
 
-- （下一轮变更先记这里；v1.6.0 内容见下）
+- （下一轮变更先记这里）
+
+## [1.7.0] - 2026-12-02
+
+> Batch 2：v3.2 F-13（分帧重组歧义）与 F-23（SL427 下行帧解码）。版本 1.7.0，未打 tag/未发版。
+
+### 新增
+
+- SL427 分帧重组歧义防护：`DecodedMessage.reassembly_ambiguous`/`crc_scope` 字段；分片到达间隔/组内跨度超阈值（默认 2s/30s，可构造器配置）判定歧义，歧义组 `crc_ok=False` 并告警；`strict_reassembly=True` 直接丢弃歧义组并写 `errors`（v3.2 F-13；验证：`test_sl427_multiframe.py::test_reassembly_ambiguity_marked`、`test_strict_reassembly_drops_ambiguous`）
+- SL427 下行帧结构化回显：参数设置（10H~31H）、控制命令（90H~96H）、配置（A0H~A2H）、查询（50H~65H）与链路检测（02H）；AUX PW(2B)+Tp(7B) 按附录 B 族剥离回显（v3.2 F-23；验证：`test_spec_conformance.py::test_sl427_downlink_decode_spec`、`test_sl651.py::test_sl427_downlink`）
+- CLI/Web 展示：重组报文显示「分片逐片通过 / 歧义不可信」，不再显示 0x00/0x00 的伪 CRC；`data_len` 对重组报文标注为「重组数据长度」（v3.2 F-21；验证：`test_protocol_contracts.py::test_sl427_downlink_redaction_and_display`）
+
+### 变更
+
+- `SL427Decoder` 构造器新增 `strict_reassembly`、`reassembly_gap_s`、`reassembly_span_s`；默认非严格（标记而非丢弃），严格模式用于“宁可少给不可错给”场景
+- `DecodedMessage.to_dict()` 新增 `crc_scope`、`reassembly_ambiguous` 键（新增键 = 兼容）
+- 契约：CONTRACTS 新增 INV-10（重组 CRC 语义）、§2 输出补下行结构化、已知限制移除已闭环的 F-13/F-23 并保留残余歧义说明（验证：`check_drift.py --projects SL651` 0 漂移）
+- 版本号升至 1.7.0（`VERSION` 与 `sl651/__init__.py` 同批；未发版）
+
+### 修复
+
+- v3.2 F-13：陈旧高分片 + 新末片不再静默拼成 `crc_ok=True` 的错误报文；歧义组标记不可信（默认）或直接丢弃（严格模式）
+- v3.2 F-23：SL427 下行命令帧不再只有「下行报文」摘要，关键字段/密码/时间标签可回显并纳入脱敏（密码类要素默认遮蔽）
+- v3.2 F-21：重组报文不再以 `crc_calc=0/crc_recv=0` 伪装“整帧 CRC 通过”，改用 `crc_scope="fragment"` + 逐片校验语义展示
+
+### 安全
+
+- 下行修改密码/设置命令中的「新密码」「密码PW」要素在 CLI/Web 默认显示为 `****`（验证：`test_protocol_contracts.py::test_sl427_downlink_redaction_and_display`）
+
 
 ## [1.6.0] - 2026-12-02
 

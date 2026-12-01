@@ -2,7 +2,7 @@
 
 > **一句话定位**：《水文监测数据通信规约 SL651-2014》与《水资源监测数据传输规约 SL/T 427-2021》的 Python 编解码工具包，附设备模拟器、解码 CLI 与 Web 解码界面。
 >
-> **状态行**：版本：见 [`VERSION`](./VERSION)（唯一源，当前 1.6.0）｜阶段：维护中（v1.6.0 修复批次；剩余 Gen3 P1/P2 未闭环，发版由业主签字）｜最后更新：`2026-12-02`｜维护者：主会话
+> **状态行**：版本：见 [`VERSION`](./VERSION)（唯一源）｜阶段：维护中（v1.7.0 修复批次；剩余 Gen3 P1/P2 未闭环，发版由业主签字）｜最后更新：`2026-12-02`｜维护者：主会话
 >
 > **怎么跑**：`bash scripts/check.sh` 一键跑全部 12 个测试套件（约 1~2 分钟，末行应为 `12/12 个套件全部通过`）。
 
@@ -128,7 +128,7 @@ SL651/
 |---|---|---|---|
 | 本地门禁（**改完必跑**，= CI 命令） | `bash scripts/check.sh` | 退出码 0，末行 `12/12 个套件全部通过` | 1~2 分钟 |
 | 单独主套件 | `cd sl651-toolkit && python3 tests/test_sl651.py` | 61 项全过 | 约 30 秒 |
-| pytest 全量（可选） | `cd sl651-toolkit && python3 -m pytest -q tests` | 202 passed | 约 5 秒 |
+| pytest 全量（可选） | `cd sl651-toolkit && python3 -m pytest -q tests` | 206 passed | 约 6 秒 |
 | 真实语料解码 | `cd sl651-toolkit && python3 tools/decode_cli.py sl651 --file examples/fujian_messages.txt` | 23 条 CRC 通过、无异常 | 约 5 秒 |
 | Web 界面 | `cd sl651-toolkit && python3 web/app.py` | 浏览器打开 `http://127.0.0.1:5050` 可解码 | — |
 
@@ -148,9 +148,8 @@ bash scripts/check.sh
 
 | 限制 | 影响 | 规避方式/计划 |
 |---|---|---|
-| **Gen3 自审计剩余未修项**：SL427 DIV 重组歧义（F-13）、下行帧仅摘要（F-23）、加报单点/发送器统计（F-31/F-32/F-34/F-35）、YAML schema（F-36）、Web 输入上限（F-40）、CLI/Web 多包（F-41）、旧方言正文（F-02）等 | 已知缺陷仍在；**阻断发版/交付** | 逐条见 [HANDOVER.md](./HANDOVER.md) `known_gaps`；v1.6.0 已修复 P0 中的 12 项（见 [fix_report_v1.6.0](./sl651-toolkit/docs/fix_report_v1.6.0.md)） |
-| SL427 下行帧只解析「下行报文」摘要（命令数据域未回显） | 下行命令无法审计 | v3.2 F-23；排期 Batch 2 |
-| SL427 DIV 分帧重组在丢包/交错时可能拼出 `crc_ok=True` 的错误报文 | 静默错误水文数据 | v3.2 F-13；排期 Batch 2（歧义标记/严格模式） |
+| **Gen3 自审计剩余未修项**：旧双 `01 01` 方言正文（F-02）、`f_len==0`/40H A 开头 HEX（F-03/F-05 家族）、加报单点/发送器统计（F-31/F-32/F-34/F-35）、YAML schema（F-36）、Web 输入上限（F-40）、CLI/Web 多包（F-41）、架构项 A-1/A-3/T-04 | 已知缺陷仍在；**阻断发版/交付** | 逐条见 [HANDOVER.md](./HANDOVER.md) `known_gaps`；v1.6.0/v1.7.0 已修复 19 项（见 [fix_report_v1.6.0](./sl651-toolkit/docs/fix_report_v1.6.0.md)、[fix_report_v1.7.0](./sl651-toolkit/docs/fix_report_v1.7.0.md)） |
+| 分帧重组歧义检测基于到达间隔/跨度阈值（默认 2s/30s）；协议无报文标识，阈值内跨报文交错仍无法 100% 判定 | 极端丢包/重放场景可能混组 | v3.2 F-13 已加歧义标记 + `strict_reassembly`；残余属协议层限制 |
 | `decode()` 对尾随字节宽容且 `frame_length` 记输入总长 | 无法区分帧长与输入长度 | v3.2 A-3/F-09；历史兼容策略 |
 | CLI/Web 不支持 `feed()` 多包重组（仅库 API 支持） | 真实抓包多包帧需写脚本处理 | v3.2 F-41；排期 |
 | 模拟器仅支持 SL651 帧流（无 SL427 适配器）；加报/发送器统计仍不完善 | 不能模拟 SL427 设备，失败可观测性不足 | [CONTRACTS](./CONTRACTS.md) §8；排期 |
