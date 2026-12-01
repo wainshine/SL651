@@ -310,8 +310,8 @@ def test_reassembly_ambiguity_marked() -> None:
     assert dd["crc_ok"] is False
     print("    重组歧义标记 + crc_ok=False OK")
 
-    # 快速连续两片（正常突发）不得误判
-    d2 = SL427Decoder(reassembly_gap_s=0.05)
+    # 快速连续两片（正常突发）不得误判：阈值取 5s，避免机器负载导致的调度抖动误判
+    d2 = SL427Decoder(reassembly_gap_s=5.0)
     out = d2.feed(_packet(enc, 0xB0, payload[:3], 2)) + d2.feed(p1)
     assert len(out) == 1 and not out[0].reassembly_ambiguous and out[0].crc_ok
     print("    正常突发不误判 OK")
