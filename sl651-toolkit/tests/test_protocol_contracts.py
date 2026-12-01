@@ -114,16 +114,16 @@ def test_address_roundtrip() -> None:
 def test_a_pad_bcd() -> None:
     enc = SL651Encoder(center_addr=1, station_addr="1234567890", password=0, station_type=0x48)
     frame = enc.build_set_param_frame(
-        [(0x05, 13812345678, 6, 0)], a_pad_guides={0x05})
+        [(0x05, 13800138000, 6, 0)], a_pad_guides={0x05})  # 占位示例号
     r = SL651Decoder().decode(frame)
     elems = [e for e in r.elements if e.code == "05"]
-    assert elems and elems[0].value == 13812345678, [(e.code, e.value) for e in r.elements]
+    assert elems and elems[0].value == 13800138000, [(e.code, e.value) for e in r.elements]  # 占位示例号
     assert any("A 补齐" in w for w in r.warnings), r.warnings
 
     # 非配置帧路径仍拒绝 A 补齐
     body = (bytes([0xF1, 0xF1]) + enc.station_addr_bytes + bytes([0x4B, 0xF0, 0xF0])
             + bytes.fromhex("2601010100") + bytes([0x05, 0x30])
-            + bytes.fromhex("A13812345678"))
+            + bytes.fromhex("A13800138000"))
     r2 = SL651Decoder().decode(enc.build_frame(0x32, body))
     elems2 = [e for e in r2.elements if e.code == "05"]
     assert elems2 and elems2[0].value == "-", [(e.code, e.value) for e in r2.elements]

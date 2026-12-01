@@ -72,7 +72,7 @@ def _encode_bcd_a(value: int, data_len: int) -> bytes:
     """奇数位 BCD 地址按规约 6.6.3.3b 用 A 补齐最高位。
 
     value 必须为非负整数；按十进制位数判断奇偶。若位数不足 data_len 字节，
-    负数/超长抛 EncodeError。例：13812345678（11 位）→ A13812345678。
+    负数/超长抛 EncodeError。例：13800138000（占位示例号，11 位）→ A13800138000。
     """
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise EncodeError(f"A 补齐 BCD 值必须为非负整数: {value!r}")

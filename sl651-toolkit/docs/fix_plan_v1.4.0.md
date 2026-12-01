@@ -444,7 +444,7 @@ v2.5 L-8 是 Low：每报文 spawn 一个 `mqttx pub` 子进程，且密码经 a
    - `bcd.py`：`bcd_to_int`/`bcd_bytes_to_int` 增加 `allow_a_pad=False` 关键字；`int_to_bcd_bytes_a(value, length)`（最高半字节 A，其余 BCD）。
    - `decoder._safe_bcd_val(..., allow_a_pad=False)`；`_parse_elements` **仅在 40H~43H 配置帧路径**检测首半字节 A 且其余合法 → 按 A 补齐解码 + warning；定时报/普通要素路径保持 `-`（非首 A 仍 `-`）。
    - `encoder.build_set_param_body(params, a_pad_guides=frozenset())`：显式指定按 A 补齐的 guide；新增 `_encode_bcd_a`；`build_set_param_frame` 透传。
-   - 测试：解码 `A13812345678` → `13812345678` + warning；编码 `a_pad_guides={0x05}` → `A13812345678`；非首 A 仍 `-`；普通 BCD 不受影响。
+   - 测试：解码 `A13800138000` → `13800138000` + warning；编码 `a_pad_guides={0x05}` → `A13800138000`；非首 A 仍 `-`；普通 BCD 不受影响。（占位示例号）
 4. **F5 定义符**：见上，测试断言 F4=0x60、F5=0xC0，且解码不受定义符小数位影响（仍 0.01m）。
 
 **验收**：v2.5 L-3、v2.6 L-1/L-3/L-5、L-17 的复现全部闭环；真实语料（福建/北京）要素级基线不变。

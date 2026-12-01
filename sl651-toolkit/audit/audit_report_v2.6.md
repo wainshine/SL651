@@ -85,7 +85,7 @@
 | L-2 | `sl651/encoder.py:153-181,206-238,328-334,371-378`、`sl427/encoder.py:143-146,284-286` | **编码器校验缺口一族扩展**（v2.5 L-9/L-10 同族）：① SL651 `build_timing_body`/`build_alarm_body`/`build_set_param_body`/`build_query_body` 的 `guide` 未校验，`guide=0x1FF`/`-1` 抛裸 `ValueError: byte must be in range(0,256)`；② 要素 `value` 传 `NaN`/`inf` 泄漏裸 `ValueError`/`OverflowError`（`_encode_bcd` 的 `round(abs(value)*10**decimals)`），违反 project.md §2.6「统一抛 EncodeError」契约；③ SL427 `build_set_work_mode(-1)`、`build_heartbeat(-1)` 以 `& 0xFF` 静默掩码为 0xFF（工作模式合法值仅 0~3），与同文件其他方法「超限抛 EncodeError」风格不一致 | 全部实测；`mode=-1` 产出帧内数据域 0xFF |
 | L-3 | `sl651/encoder.py:277-302`（`build_hourly_body`） | **负水位/负雨量被静默编码为规约「非法数据」标记**（v2.5 L-3 上限方向的镜像）：`water_levels` 中负值走 `val < 0 → b'\xFF\xFF'` 分支，`rain_amounts` 负值或 >25.5mm 走 `→ 0xFF` 分支。F5/F4 的 0xFF 在规约中是「非法/缺测」标记——把**真实测量值**（低于基准面的水位在水文上完全合法）编码为缺测，解码端显示 `-`，数据被静默丢弃。规约 F5 数组无符号表示，正确做法是抛 `EncodeError`（提示应换用可表达负数的要素/相对水位基值）或至少文档声明该降级 | `build_hourly_body([-1.23]*12, …)` → 解码第 1 时段 = `-`，raw=FFFF |
 | L-4 | `tools/decode_cli.py:200` | **JSON 输出 errors 数组携带完整原始报文未脱敏**（v2.5 L-7 同族扩展）：`results` 走 `_sanitize_dict()` 脱敏，但 `errors` 的 `message` 字段原样回显整条输入 hex（含密码字节）；文本输出 `报文: msg[:80]` 同样回显帧头（含密码偏移 8~9）。面向日志场景的脱敏在错误路径失效 | 实测 `--hex "7E7E…DEAD0032" -o json` → errors[0].message 完整回显 |
-| L-5 | `sl651/bcd.py`（`bcd_bytes_to_int`）、`sl651/decoder.py:136-153`、`sl651/encoder.py:33-47` | **规约 6.6.3.3b「奇数位 BCD 地址用 A 补齐」双向不支持**：① 解码：规约合法的 A 补齐数据（如短信号码 `A13812345678`）被 `_safe_bcd_val` 降级为 `-`（0xA 半字节非法）；② 编码：`build_set_param_body` 对 11 位号码产出 `013812345678`（0 补齐），不符规约要求的 `A13812345678`。附录D 参数（目的地地址/短信号码类）涉及该规则，当前工具无法正确编解码 | 双向实测：解码得 `-`；编码得 0 补齐字节串 |
+| L-5 | `sl651/bcd.py`（`bcd_bytes_to_int`）、`sl651/decoder.py:136-153`、`sl651/encoder.py:33-47` | **规约 6.6.3.3b「奇数位 BCD 地址用 A 补齐」双向不支持**：① 解码：规约合法的 A 补齐数据（如短信号码 `A13800138000`）被 `_safe_bcd_val` 降级为 `-`（0xA 半字节非法）；② 编码：`build_set_param_body` 对 11 位号码产出 `013800138000`（0 补齐），不符规约要求的 `A13800138000`。附录D 参数（目的地地址/短信号码类）涉及该规则，当前工具无法正确编解码 | 双向实测：解码得 `-`；编码得 0 补齐字节串 |
 | L-6 | `sl651/decoder.py:980` vs `docs/project.md §2.3`/`§八 Roadmap` | **45H 状态数据位宽三方矛盾（文档级）**：规约表58 定义 BIT0~BIT11（BIT12~31 保留），**表60 明确遥测站状态数据为 4字节HEX**；代码注释写「当前缩减为 12 位，规范表58 为 4B/32 位」（正确）；project.md 却写「45H 要素为 12-bit 压缩位掩码……共 12 位」且 Roadmap 将「45H 状态位 32 位全量」标注为「**不存在**：规约表58 仅定义 BIT0~BIT11……当前 12 位实现与规约一致」——把「位定义 12 个」与「数据宽度 4B」混为一谈，与前轮审计据此关闭 32 位议题的论证相抵触。实现本身兼容两种宽度（按整型解析后取低 12 位），但 BIT12~31 非零（违规输入）时静默忽略。应统一为「数据 4B、有效位 12」表述，并考虑对保留位非零写 `warnings` | 规约原文比对（表58/表60）+ 代码比对 |
 | L-7 | `simulator/sender.py:142-158`（`TcpSender.send`） | **持锁 `sleep(1)`**：连接失败且 `reconnect=True` 时在**持有 `self._lock`** 的状态下 `time.sleep(1)` 后重试——多站点共享 `TcpSender`（文档明示的线程安全用法）场景下，链路断开期间所有站点的发送串行阻塞在锁上，每站每周期至少 1 秒。应将重连等待移出锁外，或用带退避的连接状态机 | 代码审阅（逻辑确定，无需竞态复现） |
 | L-8 | `sl427/decoder.py:421-445`（`_parse_channel_427`） | **0xFF 填充语义残余**（v2.5 L-1 同族回扫）：备信道类型字节 `0xAA` 按规约降级为「无」，但 `0xFF`（等价的缺测填充）未处理——输出 `'0xFF '`（类型名 + 空地址），既非降级也无 `warnings`，与 v2.3 M-2/v2.4 M-1 确立的填充语义不一致。这是「填充判定定点修复未回扫全部分支」模式的又一实例（连续第三轮出现） | AFN=65 响应备信道 0xFF → `备用信道='0xFF '`；0xAA → `无` |
@@ -154,7 +154,7 @@ CRC-16/MODBUS、CRC8/0xE5、BCD、定义符、帧结构、SL427 地址域方式�
 1. 新增 SL427 分帧套件：两帧/三帧分片重组一致性、中间分片不得产出要素、DIVS 乱序行为、`L` 为各帧自身长度的校验。
 2. 地址往返测试：`encode_address` 全量 `admin_code` 边界（0/9999/10000/110105/999999）→ `_format_addr` 断言方式标签一致。
 3. 编码器契约测试参数化扩展：guide/NaN/inf/value 类型 → 一律 `EncodeError`。
-4. A 补齐 BCD：解码 `A13812345678` 应得 `13812345678`（或明确文档降级）；编码 11 位号码 → `A` 前缀字节串。
+4. A 补齐 BCD：解码 `A13800138000` 应得 `13800138000`（或明确文档降级）；编码 11 位号码 → `A` 前缀字节串。（占位示例号）
 5. CLI JSON 契约测试补「errors 路径脱敏」断言。
 
 ---
@@ -232,7 +232,7 @@ CRC-16/MODBUS、CRC8/0xE5、BCD、定义符、帧结构、SL427 地址域方式�
 - **L-2**：`SL651Encoder().build_timing_frame([(0x1FF, 1.0, 2, 1)])` 等 4 例。
 - **L-3**：`build_hourly_body([-1.23]*12, 12.5, obs_time=…)` → `SL651Decoder().decode`。
 - **L-4**：`decode_cli.py sl651 --hex "7E7E0100000000000000DEAD0032" -o json`。
-- **L-5**：上行帧正文嵌 `05 30 A13812345678` 解码；`build_set_param_body([(0x05, 13812345678, 6, 0)])` 编码。
+- **L-5**：上行帧正文嵌 `05 30 A13800138000` 解码；`build_set_param_body([(0x05, 13800138000, 6, 0)])` 编码。（占位示例号）
 - **L-8**：`build_frame(0x65, make_ctrl(1,0), b'\x01' + 7B + b'\xFF')` 解码。
 
 > 本报告只审不修，未修改任何源码、测试或既有文档；所有结论均可由上述构造方式复现。
