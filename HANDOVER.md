@@ -1,7 +1,7 @@
 # SL651 水文规约工具包 交接文档（HANDOVER）
 
 > 文档ID：`SL651-HO-001`｜状态：生效｜归属：主会话｜生效：`2026-12-02`
-> 更新：`2026-12-14 03:30`｜更新者：review-1213 收口会话（DSH）｜会话类型：审计/自服务治理（未闭环收口）
+> 更新：`2026-12-14 03:31`｜更新者：review-1213 收口会话（DSH）｜会话类型：审计/自服务治理（未闭环收口）
 > session-id：`sl651-review-1213-close-2026-12-14`｜goal：处理 A-01/A-02 未闭环与本仓 Git 规则，复跑并更新回执｜下一步执行者：主会话（Batch 3 编码）
 > writer/until：`review-1213-close / 2026-12-14 06:00`｜known_gaps：Gen3 剩余 F-02/F-03/F-05/F-31/F-32/F-34/F-35/F-36/F-40/F-41、架构项 A-1/A-3/T-04；P0 历史疑似真实手机号（`1381*****78`，5 文件 7 处）待业主批准清理；SEC-01 工作区 26 处 high 为误报/已裁定测试假号（回执 A-02）；历史 13 个 lightweight tag 与 VER-12 不符（待业主决策）；`project_selfcheck` 无 `--exclude` 且 D-031~D-033 治理仓未落地
 > audit-round：`review-1213`｜audit-baseline：`65d6575`（本轮自审基线 commit，非报告路径）
@@ -12,7 +12,7 @@
 | 项 | 值 |
 |---|---|
 | 当前版本 | `1.7.0`（唯一源：仓根 `VERSION`；包内 `sl651/__init__.py.__version__` 已同步；**未打 tag、未发版**） |
-| Git 分支 / HEAD | `main` / 本轮收口前 `7689f46`（自审起点 `65d6575`；收口提交后以 `git log --oneline -1` 为准；未 push；`origin/main` 落后本地提交） |
+| Git 分支 / HEAD | `main` / 本轮收口前 `7689f46`；收口提交 `5c7aaf0`（自审起点 `65d6575`；本回执更新提交后以 `git log --oneline -1` 为准；未 push；`origin/main`=`7689f46`，业主侧已推送） |
 | 未提交改动 | 无（回执与文档改动已随本轮提交入库；收工时 `git status --porcelain` 为空） |
 | 版本域 | 产品版本 |
 | 最近一次验证 | `bash scripts/check.sh` → 12/12 通过；`python3 -m pytest -q tests` → **206 passed**；`project_selfcheck.py --project SL651 --json` → FAIL（仅 `check_secrets`，26 处 high 均逐条核实为误报/已裁定测试假号，见回执 A-02）；`project_selfcheck --exclude` → exit 2（无此参数）（2026-12-14，本机 Python 3.14.2） |
@@ -28,7 +28,7 @@
 
 **最近完成的事**（最多 5 条，按时间倒序）：
 
-1. **review-1213 未闭环收口（2026-12-14）**：A-01 历史 PII 影响面登记（入库/可达/权限/工作区）、保持待业主；A-02 实测 `project_selfcheck` 无 `--exclude`，文档级排除后仍 15 处且不整文件排除代码；A-08 历史轻量 tag 只列决策请求；A-09 改写 Git 边界；回执 `audit/review-1213/AUDIT-RECEIPT.md` 更新。
+1. **review-1213 未闭环收口（2026-12-14，收口提交 `5c7aaf0`）**：A-01 历史 PII 影响面登记（入库/可达/权限/工作区）、保持待业主；A-02 实测 `project_selfcheck` 无 `--exclude`，文档级排除后仍 15 处且不整文件排除代码；A-08 历史轻量 tag 只列决策请求；A-09 改写 Git 边界；回执 `audit/review-1213/AUDIT-RECEIPT.md` 更新。
 2. **门禁与证据**：`bash scripts/check.sh` 12/12；`pytest -q tests` 206 passed；`check_handover`/`check_drift`/`audit_projects`/`check_links` 全过；`project_selfcheck` 仅 `check_secrets` FAIL（分类见回执）。
 3. **文档同步**：HANDOVER 状态/待办/决策/坑刷新；CHANGELOG `[未发布]` 留痕；AGENTS v1.2 改写 Git 边界（本地 `add`/`commit` 允许，只禁 pull/push/reset/checkout/改历史）。
 4. **隐私与历史**：工作区 SEC-01 26 处逐条核实为协议密码字段/代码表达式/已裁定测试假号；历史 7 处 `1381*****78` 确认在 `origin/main` 历史（`cf0c2d1`/`9134cf5`），本轮未删除/轮换/清理历史。
