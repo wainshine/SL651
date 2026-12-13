@@ -12,11 +12,11 @@
 | 项 | 值 |
 |---|---|
 | 当前版本 | `1.7.0`（唯一源：仓根 `VERSION`；包内 `sl651/__init__.py.__version__` 已同步；**未打 tag、未发版**） |
-| Git 分支 / HEAD | `main` / 回执提交前 `65d6575`（提交后以 `git log --oneline -1` 为准；本轮未 push；提交前 `origin/main` 与 HEAD 同步） |
+| Git 分支 / HEAD | `main` / 回执提交前 `c523607`（自审起点 `65d6575`；提交后以 `git log --oneline -1` 为准；本轮未 push；`origin/main` 落后本地提交） |
 | 未提交改动 | 无（回执与文档改动已随本轮提交入库；收工时 `git status --porcelain` 为空） |
 | 版本域 | 产品版本 |
 | 最近一次验证 | `bash scripts/check.sh` → 12/12 通过；`python3 -m pytest -q tests` → **206 passed**；`project_selfcheck.py --project SL651 --json` → FAIL（仅 `check_secrets`，26 处 high 均逐条核实为误报/已裁定测试假号，见回执 A-02）（2026-12-13，本机 Python 3.14.2） |
-| 已知失败/报错 | `check_secrets --path . --fail-on high` exit 1（19 处协议 `password` 字段/代码表达式/历史报告代码示例误报 + 7 处 `1380*****00` 测试假号）；`check_secrets --history` 71 处（含 7 处 `1381*****78` 历史疑似真实号，P0 待业主批准） |
+| 已知失败/报错 | `check_secrets --path . --fail-on high` exit 1（19 处协议 `password` 字段/代码表达式/历史报告代码示例误报 + 7 处 `1380*****00` 测试假号）；`check_secrets --history` 70 处（含 7 处 `1381*****78` 历史疑似真实号，P0 待业主批准） |
 | 后台任务 | 无 |
 | 环境状态 | 本机 Python 3.14.2；PyYAML、flask 已安装；MQTT 模拟需系统 `mqttx` CLI（非必需） |
 
