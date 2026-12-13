@@ -1,6 +1,6 @@
 # AGENTS.md — SL651 水文规约工具包 Agent 准则
 
-> 文档ID：`SL651-AGT-001`｜状态：生效 v1.1｜归属：主会话｜生效：`2026-12-01`（v1.1 修订：`2026-12-13`，新增自服务自检命令）
+> 文档ID：`SL651-AGT-001`｜状态：生效 v1.2｜归属：主会话｜生效：`2026-12-01`（v1.1：`2026-12-13` 补自服务自检命令；v1.2：`2026-12-14` 按本轮授权改写 Git 边界）
 > 适用范围：任何 Agent（DeepSeek Harness / OpenCode / ZCode / 子智能体）在本仓工作。**开工前先读完本文件。**
 > 关联：[README](./README.md)、[HANDOVER](./HANDOVER.md)、[CONTRACTS](./CONTRACTS.md)、[文档地图](./docs/README.md)
 
@@ -36,7 +36,7 @@
 ## 3. 硬纪律（违反即回滚并上报）
 
 1. **凭据/密钥/真实个人隐私数据永不入 git**（含历史提交）。测试用号码必须同行标注“占位示例号”；发现已入库 → 停手 + 上报 + 轮换，不擅自 rewrite 历史（需业主批准）。
-2. **不 `git commit` / `git push`**，除非本轮任务显式授权；提交作者按任务约定（治理批次为 `yiAgent <yiAgent@local>`，正文末两行 `AI-Harness: DSH` / `AI-Model: deepseek-flash`）。
+2. **Git 边界**：只禁 `pull`/`push`/`reset`/`checkout`/改历史（含 `push --force`、`reset --hard`、`filter-repo`、rebase 改写）；本地 `add`/`commit` 允许（作者 `yiAgent <yiAgent@local>`，正文末两行 `AI-Harness: DSH` / `AI-Model: deepseek-flash`）；不要求 GitHub CLI，GitHub Desktop 可用；`pull` 不是 commit 前置。
 3. **不伪造证据**：写“已验证”必须附可复现命令与真实输出；没跑就写“未验证”。
 4. **只读外部资源**：`../yiAgent`（治理仓）与 `行业规范/`（本地 PDF 目录，不入库）只读。
 5. **破坏性操作先问人**：删数据、`git push --force`、重写历史、批量覆盖、覆盖他人未提交改动。
@@ -68,7 +68,7 @@
 
 ## 5. 禁止事项
 
-- 禁止在本仓执行 `git push --force`、`git reset --hard` 清理他人改动、批量重写历史。
+- 禁止 `pull`/`push`/`reset`/`checkout`/改历史（含 `push --force`、`reset --hard`、`filter-repo`、rebase 改写）；本地 `add`/`commit` 按 §3 第 2 条允许。
 - 禁止把 `.env`、私钥、真实身份证/手机号写入任何被 git 跟踪的文件（含测试样例与文档）。
 - 禁止把大文件（>10 MB）直接提交；`行业规范/` 的 PDF 已被 `.gitignore` 排除，不得入库。
 - 禁止在未读 HANDOVER 的情况下改主流程代码，禁止绕过门禁“先发再补”。

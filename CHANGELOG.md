@@ -17,16 +17,21 @@
 
 ### 变更
 
-- 建立 review-1213 自审回执：自审 7 项（闭环 5、部分完成 2），含门禁证据、未闭环卡点与 SEC-01 误报分类（review-1213 A-01~A-07；影响：审计/交接文档；验证：`python3 ../yiAgent/scripts/project_selfcheck.py --project SL651 --json`）
+- 建立 review-1213 自审回执：自审 9 项（闭环 6、部分完成 2、未整改 1），含门禁证据、未闭环卡点与 SEC-01 误报分类；2026-12-14 收口补充 A-08/A-09（review-1213 A-01~A-09；影响：审计/交接文档；验证：`python3 ../yiAgent/scripts/project_selfcheck.py --project SL651 --json`）
 - `HANDOVER.md` 刷新到 review-1213 轮次/基线（`review-1213` / `65d6575`），状态快照、待办、坑与验证命令同步（review-1213 A-03；验证：`python3 ../yiAgent/scripts/check_handover.py --projects SL651`）
 - `docs/README.md` 文档地图登记 `audit/review-1213/AUDIT-RECEIPT.md`，回执路径约定改为 `audit/<轮次>/`（review-1213 A-04；验证：`python3 ../yiAgent/scripts/check_links.py --root .`）
 - `AGENTS.md` 文档头补 v1.1，自检项规则号从已并入的 SEC-07/SEC-09 改为 SEC-01，并补 `project_selfcheck.py` 命令（review-1213 A-07；验证：`grep -n "SEC-01" AGENTS.md`）
 - `.gitignore` 按模板补齐系统/编辑器/Python 缓存与凭据常用项（review-1213 A-06；验证：`git check-ignore -v .DS_Store`）
+- `AGENTS.md` v1.2：Git 边界改为只禁 `pull`/`push`/`reset`/`checkout`/改历史；本地 `add`/`commit` 允许（作者 `yiAgent <yiAgent@local>` + `AI-Harness`/`AI-Model` trailer）；不要求 GitHub CLI，GitHub Desktop 可用；`pull` 不是 commit 前置（review-1213 A-09；验证：`grep -n "Git 边界" AGENTS.md`）
+- review-1213 未闭环收口（2026-12-14）：A-01 历史 PII 影响面登记、A-02 排除工具缺口实测、A-08 历史轻量 tag 决策请求（review-1213 A-01/A-02/A-08；影响：AGENTS/HANDOVER/回执；验证见回执 §7）
 
 ### 安全
 
 - 隐私口径修正：`[1.6.0]` 安全条目中的占位测试号改为打码描述（仅号码字面量→打码，不改“号码→占位”事实与结论；review-1213 A-02；验证：`python3 ../yiAgent/scripts/check_secrets.py --path . --fail-on high` 不再把该行计为完整号码）
 - 工作区 SEC-01 26 处 high 逐条核实为误报/已裁定测试假号：19 处协议 `password` 字段/代码表达式/历史报告代码示例 + 7 处 `1380*****00` 测试假号（业主 D-030 同类裁定）；未改业务代码、未改历史报告结论，门禁仍红待治理侧修正规则（review-1213 A-02；证据见回执 §3）
+- A-01 影响面登记：历史 `1381*****78` 7 处/5 文件位于 `cf0c2d1`、`9134cf5`（`origin/main` 可达，远端 `github.com/wainshine/SL651`）；未删除、未轮换、未清理历史，待业主书面批准（review-1213 A-01；验证：`python3 ../yiAgent/scripts/check_secrets.py --path . --history --json`）
+- A-02 排除口径：`project_selfcheck` 无 `--exclude`（实测 exit 2）；`check_secrets --exclude` 仅排历史文档后仍 15 处，不整文件排除代码/测试以免掩盖真实 key（review-1213 A-02；证据见回执 §3/§7）
+- A-08 历史 tag：13 个均为 lightweight（`v1.2.1`~`v1.5.1`，0 annotated），与 VER-12 不符；未移动/删除，待业主决策（review-1213 A-08；验证：`git for-each-ref refs/tags --format='%(refname:short) %(objecttype)'`）
 
 ## [1.7.0] - 2026-12-02
 
