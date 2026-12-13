@@ -1,15 +1,41 @@
+# SL651 工具包 .gitignore
+# 原则：数据/凭据/大文件优先；模板见 ../yiAgent/templates/gitignore.template（GIT-01）。
+
+# ---------- 系统与编辑器 ----------
 .DS_Store
+._*
+.Spotlight-V100
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# ---------- 本地规约 PDF（不入库） ----------
 行业规范/
-*.pyc
+
+# ---------- Python ----------
+*.py[cod]
+*.pyo
 __pycache__/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
 *.egg-info/
-dist/
-build/
 .venv/
 venv/
+env/
+dist/
+build/
 
-# 凭据/密钥/隐私（GOV-L0-1；示例文件用 .example 后缀才允许入库）
+# ---------- 缓存/临时 ----------
+*.log
+tmp/
+.tmp/
+
+# ---------- 凭据/密钥/隐私（GOV-L0-1；示例文件用 .example 后缀才允许入库） ----------
 .env
 .env.*
 !.env.example

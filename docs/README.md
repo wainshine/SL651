@@ -2,7 +2,7 @@
 
 > 用途：回答“某类文档该放哪、谁维护、什么时候更新”。新文档先登记本表再创建，找不到类别的先加到第 6 节“待分类”。
 > 关联：[README](../README.md)、[AGENTS](../AGENTS.md)、[HANDOVER](../HANDOVER.md)、[CONTRACTS](../CONTRACTS.md)、[治理写作约定](../../yiAgent/docs/_meta/写作约定.md)
-> 维护：主会话｜更新：`2026-12-01`
+> 维护：主会话｜更新：`2026-12-13`
 
 ## 1. 唯一位置约定
 
@@ -19,7 +19,7 @@
 | 本地门禁脚本 | `scripts/check.sh` | 主会话 | CI 命令变化 | `check_test_gate.py --run` |
 | 审计报告（项目自审计） | `sl651-toolkit/audit/`（只追加） | 审计会话 | 每轮代码审计 | 只追加，不改旧报告 |
 | 审计报告（治理侧 L2） | `../../yiAgent/reports/audits/`（治理仓，只读） | 治理审计会话 | 每轮治理审计 | 只读 |
-| 审计回执（治理侧整改） | `audit/r01/AUDIT-RECEIPT.md` | 被审计方（主会话） | 每轮整改后 | 治理侧复验 |
+| 审计回执（治理侧整改/自服务治理） | `audit/<轮次>/AUDIT-RECEIPT.md`（历史 `audit/r01/`；本轮 `audit/review-1213/`） | 被审计方（主会话） | 每轮整改后 | 治理侧复验 |
 | 修复计划/报告 | `sl651-toolkit/docs/fix_plan_*.md`、`fix_report_*.md` | 主会话/修复会话 | 每轮修复 | 与 audit 报告交叉核对 |
 | 历史交接快照 | `sl651-toolkit/docs/handoff_{main,test,audit}.md` | 历史会话（已收编） | 不再更新（冻结） | 顶部有收编指针；现行交接见 `HANDOVER.md` |
 | 示例报文/配置 | `sl651-toolkit/examples/` | 主会话 | 语料补充/脱敏 | 测试使用；不得含真实个人信息 |
@@ -42,7 +42,7 @@ docs/
 - 根级约定文件用固定大写名：`README.md`、`AGENTS.md`、`HANDOVER.md`、`CHANGELOG.md`、`CONTRACTS.md`、`VERSION`。
 - 规格/指南：`NN-中文标题.md`（仓根 docs/ 预留，编号只增不复用）；工具包既有文档沿用 `project.md`、`handoff_*.md`、`fix_*_vX.Y.Z.md`。
 - 审计报告：`audit_report_vX.Y.md`、`audit_review_vX.Y.md`、`self_audit_vX.Y.Z.md`、`acceptance_vX.Y.Z.md`（`sl651-toolkit/audit/`，只追加）。
-- 回执：`audit/r<NN>/AUDIT-RECEIPT.md`（治理批次，每批一份）。
+- 回执：`audit/<轮次>/AUDIT-RECEIPT.md`（治理批次/自服务轮次，每轮一份；历史 `audit/r01/`、本轮 `audit/review-1213/`；历史 `rNN` 不覆盖）。
 - 中文正文；代码、命令、字段名、文件名保留英文。
 - 禁止：`新建文档.md`、`未命名.md`、`最终版.md`、`copy of ...` 这类名字。
 
@@ -51,12 +51,12 @@ docs/
 | # | 文档 | 路径 | 状态 | 最后更新 | 负责人 | 说明 |
 |---|---|---|---|---|---|---|
 | 1 | 项目入口 README | `README.md` | 生效 | 2026-12-02 | 主会话 | 九段式：定位/能力/快速开始/目录/文档地图/测试/限制/许可 |
-| 2 | Agent 准则 | `AGENTS.md` | 生效 | 2026-12-01 | 主会话 | 必读顺序、硬纪律、自主推进、禁止事项 |
-| 3 | 交接文档 | `HANDOVER.md` | 生效 | 2026-12-02 | 主会话 | 五段 + known_gaps（Gen3 P0×8/P1×8 承接） |
-| 4 | 变更日志 | `CHANGELOG.md` | 生效 | 2026-12-02 | 主会话 | 自 v1.5.1 接基线；W1 整改条目在 [未发布] |
+| 2 | Agent 准则 | `AGENTS.md` | 生效 | 2026-12-13 | 主会话 | 必读顺序、硬纪律、自主推进、禁止事项（v1.1 补文档头版本号） |
+| 3 | 交接文档 | `HANDOVER.md` | 生效 | 2026-12-13 | 主会话 | 五段 + known_gaps；audit-round=`review-1213` |
+| 4 | 变更日志 | `CHANGELOG.md` | 生效 | 2026-12-13 | 主会话 | 自 v1.5.1 接基线；W1/review-1213 条目在 [未发布] |
 | 5 | 对外契约 | `CONTRACTS.md` | 生效 | 2026-12-01 | 主会话 | API/CLI/Web 契约、不变量、失败模式、已知限制 |
 | 6 | 版本唯一源 | `VERSION` | 生效 | 2026-12-02 | 主会话 | 单行版本号（当前 `1.7.0`）；其余文档只写指针 |
-| 7 | 文档地图 | `docs/README.md` | 生效 | 2026-12-01 | 主会话 | 本文件 |
+| 7 | 文档地图 | `docs/README.md` | 生效 | 2026-12-13 | 主会话 | 本文件 |
 | 8 | 本地门禁 | `scripts/check.sh` | 生效 | 2026-12-01 | 主会话 | 复用 CI 命令跑 12 套件；`bash scripts/check.sh` |
 | 9 | CI 配置 | `.github/workflows/ci.yml` | 生效 | 2026-11-22 | 主会话 | GitHub Actions，Python 3.10/3.11/3.12 |
 | 10 | 协议规格 SSOT | `sl651-toolkit/docs/project.md` | 生效 | 2026-11-05 | 主会话 | 帧结构/功能码/要素/编解码/测试清单/Roadmap |
@@ -77,6 +77,7 @@ docs/
 | 22 | 示例语料 | `sl651-toolkit/examples/`（5 份） | 生效 | 2026-11-22 | 主会话 | 福建 23 条/北京 25 条/基础示例/多站 YAML |
 | 23 | 治理整改回执 | `audit/r01/AUDIT-RECEIPT.md` | 生效 | 2026-12-01 | 主会话 | 首轮审计（`SL651-2026-12-01.md`）整改回执 |
 | 24 | 许可证 | `LICENSE` | 生效 | 2026-07-01 | 业主 | Apache-2.0（版权行仍为模板占位，见 v3.2 D-4，未在 W1 修改） |
+| 25 | review-1213 自审回执 | `audit/review-1213/AUDIT-RECEIPT.md` | 生效 | 2026-12-13 | 主会话 | 存量项目自服务治理（自审，不替代 L2）；问题 A-01~A-07 |
 
 ## 5. 新文档放哪（决策流程）
 
@@ -97,4 +98,5 @@ docs/
 - 断链检查：`python3 ../../yiAgent/scripts/check_links.py --root .`（在仓根执行）
 - 版本/路径漂移：`python3 ../../yiAgent/scripts/check_drift.py --projects SL651`
 - 文档体量/交接完整性：`python3 ../../yiAgent/scripts/check_handover.py --projects SL651`
+- 项目自服务自检：`python3 ../../yiAgent/scripts/project_selfcheck.py --project SL651 --json`（已知：`check_secrets` 因 SEC-01 误报 FAIL，见回执 A-02）
 - 过期文档：每季度扫一遍 `sl651-toolkit/docs/` 中超过两个版本未更新的文档，确认是否已定版/废弃；历史审计报告永不改写。

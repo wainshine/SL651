@@ -13,7 +13,20 @@
 
 ## [未发布]
 
-- （下一轮变更先记这里）
+> review-1213 存量项目自服务治理（自审，不替代 L2）；回执：`audit/review-1213/AUDIT-RECEIPT.md`。
+
+### 变更
+
+- 建立 review-1213 自审回执：自审 7 项（闭环 5、部分完成 2），含门禁证据、未闭环卡点与 SEC-01 误报分类（review-1213 A-01~A-07；影响：审计/交接文档；验证：`python3 ../yiAgent/scripts/project_selfcheck.py --project SL651 --json`）
+- `HANDOVER.md` 刷新到 review-1213 轮次/基线（`review-1213` / `65d6575`），状态快照、待办、坑与验证命令同步（review-1213 A-03；验证：`python3 ../yiAgent/scripts/check_handover.py --projects SL651`）
+- `docs/README.md` 文档地图登记 `audit/review-1213/AUDIT-RECEIPT.md`，回执路径约定改为 `audit/<轮次>/`（review-1213 A-04；验证：`python3 ../yiAgent/scripts/check_links.py --root .`）
+- `AGENTS.md` 文档头补 v1.1，自检项规则号从已并入的 SEC-07/SEC-09 改为 SEC-01，并补 `project_selfcheck.py` 命令（review-1213 A-07；验证：`grep -n "SEC-01" AGENTS.md`）
+- `.gitignore` 按模板补齐系统/编辑器/Python 缓存与凭据常用项（review-1213 A-06；验证：`git check-ignore -v .DS_Store`）
+
+### 安全
+
+- 隐私口径修正：`[1.6.0]` 安全条目中的占位测试号改为打码描述（仅号码字面量→打码，不改“号码→占位”事实与结论；review-1213 A-02；验证：`python3 ../yiAgent/scripts/check_secrets.py --path . --fail-on high` 不再把该行计为完整号码）
+- 工作区 SEC-01 26 处 high 逐条核实为误报/已裁定测试假号：19 处协议 `password` 字段/代码表达式/历史报告代码示例 + 7 处 `1380*****00` 测试假号（业主 D-030 同类裁定）；未改业务代码、未改历史报告结论，门禁仍红待治理侧修正规则（review-1213 A-02；证据见回执 §3）
 
 ## [1.7.0] - 2026-12-02
 
@@ -87,7 +100,7 @@
 - 修复 `decode_cli`：SL651 文本模式单位重复打印、CRC 失败仍退出 0、错误信息写 stdout（audit v3.3；验证：`test_protocol_contracts.py::test_cli_crc_exit_code`）
 - 修复测试假绿：54H 固化错表、充值量零数值断言、有符号水位只断言长度、旧方言只看 CRC、`test_round1_blindspots` 的 FAILURES 在 pytest 下不抛错（v3.2 T-01；验证：`python3 -m pytest -q tests` → 202 passed）
 - 根 `README.md` 文档漂移：套件计数（10→12）、测试入口（`tests/test_sl651.py`→`tests/run_all.py`）、本地目录 `行业规范/` 标注为“不入库的本地可选目录”（P2-D1-05；验证：`check_drift.py --projects SL651` 0 漂移）
-- 历史审计/验收记录与测试夹具中的 11 位手机号改为占位号 `13800138000`（仅号码→占位最小替换，不改结论/编号/日期；P0-D7-01；验证：`check_secrets.py --path . --fail-on high` SEC-07=0）
+- 历史审计/验收记录与测试夹具中的 11 位手机号改为占位示例号（打码：`1380*****00`；仅号码→占位最小替换，不改结论/编号/日期；P0-D7-01；当时口径 `SEC-07=0`，现行规则统一为 SEC-01，见 [未发布] 安全条目）
 
 ### 移除
 

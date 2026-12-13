@@ -1,6 +1,6 @@
 # AGENTS.md — SL651 水文规约工具包 Agent 准则
 
-> 文档ID：`SL651-AGT-001`｜状态：生效｜归属：主会话｜生效：`2026-12-01`
+> 文档ID：`SL651-AGT-001`｜状态：生效 v1.1｜归属：主会话｜生效：`2026-12-01`（v1.1 修订：`2026-12-13`，新增自服务自检命令）
 > 适用范围：任何 Agent（DeepSeek Harness / OpenCode / ZCode / 子智能体）在本仓工作。**开工前先读完本文件。**
 > 关联：[README](./README.md)、[HANDOVER](./HANDOVER.md)、[CONTRACTS](./CONTRACTS.md)、[文档地图](./docs/README.md)
 
@@ -85,7 +85,7 @@
 - [ ] `CHANGELOG.md` 已按条目格式追加（含规则/问题 ID 或 commit 或验证命令）。
 - [ ] `HANDOVER.md` 五段已更新，`audit-round` / `audit-baseline` 正确。
 - [ ] `bash scripts/check.sh` 通过（末行 `12/12 个套件全部通过`）。
-- [ ] 没有新增凭据/隐私风险：`python3 ../yiAgent/scripts/check_secrets.py --path . --fail-on high`（SEC-07 应为 0；SEC-09 为已知误报）。
+- [ ] 没有新增凭据/隐私风险：`python3 ../yiAgent/scripts/check_secrets.py --path . --fail-on high`（规则 ID 已统一为 SEC-01；占位测试假号与协议 `password` 字段误报见 `audit/review-1213/` 回执 A-02）。
 - [ ] 写清了“已知缺口”——没有验证过的部分不得写成完成。
 
 ## 7. 常用命令
@@ -102,6 +102,7 @@ cd sl651-toolkit && python3 tools/simulate_cli.py --type water_level --proto sl6
 
 # 治理自检（只读；在 yiAgent 下运行，GOV_ROOT 指向 Workman 根）
 cd ../yiAgent && export GOV_ROOT=/Users/wainshine/Workman
+python3 scripts/project_selfcheck.py --project SL651 --json   # 项目自服务自检（回执证据入口）
 python3 scripts/check_handover.py --projects SL651
 python3 scripts/check_drift.py --projects SL651
 python3 scripts/check_test_gate.py --projects SL651 --run
